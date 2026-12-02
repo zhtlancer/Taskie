@@ -100,6 +100,7 @@ function buildApp(opts = {}) {
   tasksService.scheduleService = scheduleService;
   const timeStatsService = new TimeStatsService(db);
   const wordStudyService = new WordStudyService(db, rewardsService);
+  wordTestsService.learning = new (require('./services/word-test-learning.service'))(db, wordTestsService, charactersService, wordStudyService);
   tasksService.wordStudyService = wordStudyService;
   statsService.wordStudyService = wordStudyService;
   rewardsService.wordStudyService = wordStudyService;

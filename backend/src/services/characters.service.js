@@ -1,9 +1,9 @@
 const { generateId } = require('../utils/crypto');
 const { attachWordBooks, attachSelectedBook } = require('../utils/word-book');
 
-// Fixed categories, in display order: 会认读, 会写, 笔画要改正, 易错字. Anyone may add a category to an
+// Anyone may add a category to an
 // entry; only parents may take one away, so a correction mark stays until a parent clears it.
-const CATEGORIES = ['recognize', 'write', 'fix_strokes', 'error_prone'];
+const CATEGORIES = ['recognize', 'write', 'needs_write', 'fix_strokes', 'fix_pinyin', 'needs_recognize', 'error_prone'];
 const MAX_WORD_LENGTH = 8;
 const COLUMNS = 'id, child_id, char, pinyin, strokes, radical, is_mastered, created_at, mastered_at, categories';
 

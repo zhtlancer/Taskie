@@ -234,7 +234,8 @@ class WordStudyService {
     );
     const eligible = baseFiltered.filter(included).map(withSource);
     const priority = row => row.failures * 4 + (parseList(row.categories).includes('error_prone') ? 2 : 0) +
-      (planOrDay.skill === 'write' && parseList(row.categories).includes('fix_strokes') ? 1 : 0);
+      (parseList(row.categories).some(key => (planOrDay.skill === 'write'
+        ? ['needs_write', 'fix_strokes'] : ['fix_pinyin', 'needs_recognize']).includes(key)) ? 1 : 0);
     return {
       review: eligible.filter(row => row.state_id && row.next_due_date <= date && row.last_review_date !== date)
         .sort((a, b) => a.next_due_date.localeCompare(b.next_due_date) || priority(b) - priority(a)),

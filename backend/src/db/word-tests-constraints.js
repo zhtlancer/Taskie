@@ -225,14 +225,17 @@ function validateWordTests(db) {
     .prepare("SELECT * FROM form_submission_receipts WHERE kind LIKE 'word-test-%'")
     .iterate()) {
     if (
-      !['word-test-create', 'word-test-retry', 'word-test-answer'].includes(receipt.kind) ||
+      !['word-test-create', 'word-test-retry', 'word-test-answer', 'word-test-learning'].includes(receipt.kind) ||
       !['parent', 'child'].includes(receipt.actor) ||
       !/^[a-zA-Z0-9_-]{8,100}$/.test(receipt.id) ||
       !/^[a-f0-9]{64}$/.test(receipt.fingerprint) ||
       !validDate(receipt.created_at)
     )
       bad();
-    if (receipt.kind === 'word-test-answer') {
+    if (receipt.kind === 'word-test-learning') {
+      const entry = db.prepare('SELECT child_id FROM characters WHERE id = ?').get(receipt.record_id);
+      if (entry && entry.child_id !== receipt.child_id) bad();
+    } else if (receipt.kind === 'word-test-answer') {
       const item = db
         .prepare(
           'SELECT i.answer_request_id,t.child_id FROM word_test_items i JOIN word_tests t ON t.id=i.test_id WHERE i.id=?',

@@ -28,6 +28,10 @@ module.exports = async function wordTestsRoutes(app, { wordTestsService: tests }
     ),
   );
   app.post(
+    '/:id/items/:itemId/learning',
+    generationWrite(app, request => tests.learning.mark(request.params.id, request.params.itemId, request.body || {}, request.user)),
+  );
+  app.post(
     '/:id/retry-wrong',
     generationWrite(app, (request) => tests.retryWrong(request.params.id, request.body || {}, request.user)),
   );

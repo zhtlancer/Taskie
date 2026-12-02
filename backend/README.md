@@ -340,7 +340,7 @@ npm test
 
 ### 8. 生字生词本 (Characters)
 
-每条记录是一个汉字或一个词语（1 至 8 个汉字），带有分类 `categories`：`recognize`（会认读）、`write`（会写）、`fix_strokes`（笔画要改正）、`error_prone`（易错字），可多选，按此顺序返回。
+每条记录是一个汉字或一个词语（1 至 8 个汉字），带有分类 `categories`：`recognize`（会认读）、`write`（会写）、`needs_write`（不会写）、`fix_strokes`（笔画要改正）、`fix_pinyin`（拼音要改正）、`needs_recognize`（不会认读）、`error_prone`（易错字），可多选，按此顺序返回。
 
 - **`GET /api/characters?child_id=<childId>&is_mastered=<0|1>&category=<key>`**：获取指定孩子的字词列表
   - 支持按掌握状态 `is_mastered` 过滤（`0` 未掌握，`1` 已掌握），按分类 `category` 过滤；
@@ -362,7 +362,7 @@ npm test
   - 校验规则：
     - `child_id` 必须存在且合法；
     - `char` 为 1 至 8 个汉字；词语不保存 `strokes` 与 `radical`；
-    - `categories` 可选，只能是上述四个分类；
+    - `categories` 可选，只能是上述分类；
     - 唯一性校验：同一孩子不可重复添加相同字词，重复添加返回 409。
 - **`PUT /api/characters/:id/master`**：切换 / 标记掌握状态
   - 可传 `{ "is_mastered": true|false }` 显式设置；
@@ -371,6 +371,14 @@ npm test
 - **`PUT /api/characters/:id/categories`**：设置分类，请求体 `{ "categories": ["recognize", "write"] }`
   - 孩子只能添加分类，去掉任何分类返回 403（“只有家长可以去掉分类”）；家长可任意设置。
 - **`DELETE /api/characters/:id`**：从生字生词本移除 (200)；带分类的字词只有家长可以移除，孩子移除返回 403。
+
+#### 自测问题标记
+
+`POST /api/word-tests/:id/items/:itemId/learning`：家长或所属孩子主动将语文自测中的字词加入后续学习。请求体为 `{ "request_id": "唯一提交标识", "character_index": null, "reasons": ["needs_write", "fix_strokes"] }`。`character_index` 为 `null` 表示整个词，整数从 0 起表示其中一个字；`reasons` 可多选 `needs_write`、`fix_strokes`、`fix_pinyin`、`needs_recognize`。
+
+返回字词本条目及 `skills: [{ skill, scheduled }]`，`scheduled` 表示对应技能在现有启用计划的范围和数量设置内。追加问题分类与 `error_prone`，取消掌握状态；只将相应技能已有记忆状态的阶段归零，并将到期日提前至明天或更早的原到期日，保留真实复习日期与失败次数。尚无记忆状态的字词按新学安排，不虚构学习记录。单字收录仅继承原词仍有效的本题来源词本和快照读音，已有读音及分类保留。原词已删除返回 409，不从历史测试复活。
+
+操作不修改首次答案、当天已有清单、积分或用时，重复提交使用原凭据返回当前条目，不再次重置记忆状态。服务端校验测试归属、题目与测试绑定、索引、分类和恢复代次。
 
 ### 9. 积分兑换、临时任务、长期任务与假期
 

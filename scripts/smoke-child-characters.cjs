@@ -304,9 +304,9 @@ async function main() {
         const detail = page.getByRole('dialog', { name: '生字笔顺与临摹', exact: true });
         await detail.waitFor();
         await page.route('**/api/characters/*/categories', route => route.fulfill({ status: 500, json: { error: '分类保存失败试错' } }), { times: 1 });
-        await detail.getByRole('button', { name: /会写/ }).click();
+        await detail.getByRole('button', { name: /^✍️\s*会写$/ }).click();
         await detail.getByText('分类保存失败试错', { exact: true }).waitFor();
-        await detail.getByRole('button', { name: /会写/ }).click();
+        await detail.getByRole('button', { name: /^✍️\s*会写$/ }).click();
         await assert.doesNotReject(() => detail.locator('button[aria-pressed="true"]', { hasText: '会写' }).waitFor());
 
         await detail.getByRole('button', { name: '移出', exact: true }).click();

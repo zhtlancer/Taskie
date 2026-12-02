@@ -152,6 +152,7 @@ async function main() {
       } else await start.click();
       const question = page.locator('[data-word-test-question]');
       await question.getByRole('button', { name: '核对字形', exact: true }).waitFor();
+      assert.equal(await question.getByRole('button', { name: '标记问题 / 加入学习', exact: true }).count(), 0, 'dictation keeps marking targets hidden until reveal');
       assert.ok(
         await question
           .getByRole('button', { name: '核对字形', exact: true })
@@ -450,8 +451,41 @@ async function main() {
       await page.getByRole('dialog', { name: '笔画动画 ·「校」', exact: true }).getByRole('button', { name: '⏸️ 暂停', exact: true }).waitFor();
       await page.getByRole('button', { name: '关闭', exact: true }).click();
       assert.equal(tests.get(strokeTest.id, parent).items[0].result, 'wrong', 'reviewing strokes retains the first answer');
+      // Explicit feedback for a single character joins future learning without rewriting this test.
+      for (const skill of ['write', 'recognize']) c.app.services.wordStudyService.savePlan(child.id, skill,
+        { scope_mode: 'books', book_ids: [strokeBook.id], days_of_week: [0,1,2,3,4,5,6] });
+      const originalTest = tests.get(strokeTest.id, parent);
+      const dailyBefore = c.db.prepare('SELECT * FROM word_study_items').all();
+      await question.getByRole('button', { name: '标记问题 / 加入学习', exact: true }).click();
+      const marking = page.getByRole('dialog', { name: '标记问题，加入后续学习', exact: true });
+      await marking.getByRole('button', { name: '只标「校」', exact: true }).click();
+      for (const name of ['不会写', '笔画不对', '拼音不对']) await marking.getByRole('checkbox', { name, exact: true }).check();
+      assert.ok(await marking.evaluate(el => el.scrollWidth <= el.clientWidth), 'problem marking fits phone and tablet widths');
+      if (width === 320) {
+        const h = held(url => url.endsWith('/learning'));
+        release = h.release;
+        await marking.getByRole('button', { name: '加入后续学习', exact: true }).click();
+        await bounded(h.ready);
+        assert.equal(await marking.getByRole('button', { name: '关闭', exact: true }).isDisabled(), true);
+        assert.equal(await page.getByRole('button', { name: '新建自测', exact: true }).isDisabled(), true);
+        await page.keyboard.press('Escape'); assert.equal(await marking.count(), 1);
+        await marking.getByRole('alert').waitFor({ timeout: 30000 });
+        release(); release = null;
+        await marking.getByRole('button', { name: '按原内容重试', exact: true }).click();
+      } else await marking.getByRole('button', { name: '加入后续学习', exact: true }).click();
+      await marking.waitFor({ state: 'detached' });
+      await page.getByRole('status').filter({ hasText: '已将「校」标记为需学习' }).waitFor();
+      assert.equal((await page.getByRole('status').filter({ hasText: '已将「校」' }).textContent()).includes('尚无适用'), false);
+      const markedChars = chars.listCharacters({ child_id: child.id }).filter(row => row.char === '校');
+      assert.equal(markedChars.length, 1);
+      assert.deepEqual(markedChars[0].categories, ['needs_write','fix_strokes','fix_pinyin','error_prone']);
+      assert.ok(markedChars[0].books.some(book => book.id === strokeBook.id));
+      assert.equal(markedChars[0].pinyin, 'xiào');
+      assert.deepEqual(tests.get(strokeTest.id, parent), originalTest);
+      assert.deepEqual(c.db.prepare('SELECT * FROM word_study_items').all(), dailyBefore, 'existing daily lists stay unchanged');
+      assert.deepEqual(chars.getCharacter(strokeWord.id).categories, [], 'other characters in the word are not marked');
       console.log(
-        `PASS ${width}/${theme}: book entrance, polyphones, paper grid, clickable stroke animations, review, history, restore, English spelling and ${width === 320 ? 'lost responses/network/concurrent tabs/child role' : 'layout'}`,
+        `PASS ${width}/${theme}: book entrance, polyphones, stroke animations, targeted future-learning marks, history, restore, English spelling and ${width === 320 ? 'lost responses/network/concurrent tabs/child role' : 'layout'}`,
       );
     } catch (error) {
       await reportBrowserFailure(`word-tests-${width}`, error, context);

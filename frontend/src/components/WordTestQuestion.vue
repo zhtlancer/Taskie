@@ -84,6 +84,7 @@
     <p v-if="audioError" role="status" class="text-xs text-amber-700 dark:text-amber-300">
       {{ audioError }} 可继续文字练习。
     </p>
+    <button v-if="language === 'zh' && showText && testId" type="button" :disabled="busy || pending" class="ui-button-secondary" @click="learningOpen = true">标记问题 / 加入学习</button>
     <template v-if="!item.result">
       <template v-if="spelling">
         <label class="block text-sm font-bold"
@@ -159,12 +160,14 @@
         <HanziGrid :key="strokeChar" :character="strokeChar" :size="240" :auto-play="true" />
       </div>
     </UiDialog>
+    <WordTestLearningModal v-if="learningOpen" :key="item.id" :test-id="testId" :child-id="childId" :item="item" @close="learningOpen = false" @busy="$emit('learning-busy', $event)" @saved="learningOpen = false; $emit('learning-saved', $event)" />
   </section>
 </template>
 <script setup>
 import { computed, ref, watch, onBeforeUnmount } from 'vue';
 import HanziGrid from './HanziGrid.vue';
 import UiDialog from './UiDialog.vue';
+import WordTestLearningModal from './WordTestLearningModal.vue';
 import { audioClips } from '../utils/englishAudio';
 import { playDictionaryAudio, stopDictionaryAudio } from '../utils/dictionaryAudio';
 import { speakWord } from '../utils/sound';
@@ -177,9 +180,11 @@ const props = defineProps({
   typed: String,
   busy: Boolean,
   pending: Boolean,
+  testId: String,
+  childId: String,
 });
-defineEmits(['reveal', 'answer', 'update:typed']);
-const strokeChar = ref('');
+defineEmits(['reveal', 'answer', 'update:typed', 'learning-busy', 'learning-saved']);
+const strokeChar = ref(''), learningOpen = ref(false);
 const isHanzi = char => /\p{Script=Han}/u.test(char);
 const spelling = computed(() => props.language === 'en' && props.skill === 'write');
 const showText = computed(
@@ -210,6 +215,6 @@ function speak() {
   else audioError.value = '此浏览器没有可用朗读。';
 }
 watch(() => props.item.id, stop);
-watch(() => [props.item.id, props.language, props.skill, showText.value], () => { strokeChar.value = ''; });
+watch(() => [props.item.id, props.language, props.skill, showText.value], () => { strokeChar.value = ''; learningOpen.value = false; });
 onBeforeUnmount(stop);
 </script>

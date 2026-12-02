@@ -5,7 +5,7 @@
         <div>
           <h1 class="text-xl font-black">按词本自测</h1>
           <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">
-            独立练习，不改变日常复习进度、任务、积分或学习用时。
+            独立练习，不改变任务、积分或学习用时；主动标记问题后，纳入后续学习安排。
           </p>
         </div>
         <div class="flex flex-wrap gap-2">
@@ -150,6 +150,8 @@
           <template v-if="activeTest.status === 'in_progress' && currentItem">
             <div ref="questionPanel" tabindex="-1">
               <WordTestQuestion
+                :test-id="testId"
+                :child-id="childId"
                 :item="currentItem"
                 :language="activeTest.language"
                 :skill="activeTest.skill"
@@ -160,6 +162,8 @@
                 :pending="Boolean(pendingAnswer)"
                 @reveal="revealed = true"
                 @answer="answer"
+                @learning-busy="learningBusy = $event"
+                @learning-saved="learningSaved"
               />
             </div>
             <div
@@ -276,6 +280,8 @@
             <button type="button" :disabled="busy" class="ui-button-secondary" @click="reviewItemId = ''">
               收起题目详情</button
             ><WordTestQuestion
+              :test-id="testId"
+              :child-id="childId"
               :item="reviewItem"
               :language="activeTest.language"
               :skill="activeTest.skill"
@@ -283,6 +289,8 @@
               :revealed="true"
               :typed="reviewItem.typed_answer || ''"
               :busy="busy"
+              @learning-busy="learningBusy = $event"
+              @learning-saved="learningSaved"
             />
           </div>
         </div>
@@ -394,7 +402,8 @@ const history = ref([]),
   historyLoaded = ref(false),
   historyError = ref(''),
   nextCursor = ref(null);
-const busy = computed(() => writing.value || detailLoading.value),
+const learningBusy = ref(false);
+const busy = computed(() => writing.value || detailLoading.value || learningBusy.value),
   currentItem = computed(() => activeTest.value?.items.find((item) => item.id === currentItemId.value));
 const reviewItem = computed(() => activeTest.value?.items.find((item) => item.id === reviewItemId.value));
 const wrongItems = computed(() => activeTest.value?.items.filter((item) => item.result === 'wrong') || []);
@@ -423,6 +432,7 @@ const stopAudio = () => {
   globalThis.speechSynthesis?.cancel();
 };
 function resetDetail() {
+  learningBusy.value = false;
   detailSerial++;
   detailController?.abort();
   detailLoading.value = false;
@@ -471,6 +481,12 @@ const copy = (value) => JSON.parse(JSON.stringify(value));
 const message = (error) => error?.message || String(error);
 const formatTime = (value) => (value ? new Date(value).toLocaleString('zh-CN') : '');
 const resultName = (value) => ({ correct: '正确', wrong: '需复习' })[value] || '未确认';
+function learningSaved(entry) {
+  const ready = entry.skills.filter(row => row.scheduled).map(row => row.skill === 'write' ? '书写' : '认读');
+  const missing = entry.skills.filter(row => !row.scheduled).map(row => row.skill === 'write' ? '书写' : '认读');
+  notice.value = `已将「${entry.char}」标记为需学习。${ready.length ? `${ready.join('、')}将按计划纳入后续清单。` : ''}${missing.length ? `${missing.join('、')}尚无适用学习计划或数量为零，请家长核对学习计划的开关、数量、范围和分类。` : ''}`;
+  notifyWordBooks(childId.value, 'zh');
+}
 function validForm(value) {
   return (
     value &&
@@ -848,8 +864,8 @@ watch(testId, () => {
     restoreCreate();
   }
 });
-onBeforeRouteLeave(() => !writing.value || internalNavigation);
-onBeforeRouteUpdate(() => !writing.value || internalNavigation);
+onBeforeRouteLeave(() => (!writing.value && !learningBusy.value) || internalNavigation);
+onBeforeRouteUpdate(() => (!writing.value && !learningBusy.value) || internalNavigation);
 onMounted(() => {
   loadContext();
   window.addEventListener('taskie:data-restored', loadContext);

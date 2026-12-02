@@ -204,6 +204,7 @@ export const api = {
   getWordTest: (id, signal, options) => get(`/word-tests/${id}`, undefined, signal, options),
   createWordTest: (data, options) => idempotentPost('/word-tests', data, options),
   answerWordTest: (id, itemId, data, options) => idempotentPost(`/word-tests/${id}/items/${itemId}/answer`, data, options),
+  markWordTestLearning: (id, itemId, data, options) => idempotentPost(`/word-tests/${id}/items/${itemId}/learning`, data, options),
   retryWordTestWrong: (id, data, options) => idempotentPost(`/word-tests/${id}/retry-wrong`, data, options),
   markWordTestWrong: (id, options) => idempotentPost(`/word-tests/${id}/mark-wrong`, {}, options),
   getWordBooks: (childId, language, params = {}, signal, options) => get('/word-books', { child_id: childId, language, ...params }, signal, options),
