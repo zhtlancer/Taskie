@@ -11,6 +11,12 @@ let browser,
   failNextDetail = null;
 const requestId = () => `browser_test_${++serial}`;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+async function fillSpelling(page, text) {
+  await page.getByRole('button', { name: '清空', exact: true }).click();
+  const input = page.getByRole('textbox', { name: '输入拼写', exact: true });
+  await input.focus();
+  await input.pressSequentially(text);
+}
 async function eventually(fn) {
   for (let i = 0; i < 100; i++) {
     if (await fn()) return;
@@ -225,11 +231,11 @@ async function main() {
       await page.getByLabel('测试方式', { exact: true }).selectOption('write');
       await start.click();
       const input = question.getByLabel('输入拼写', { exact: true });
-      await input.fill('may');
+      await fillSpelling(page, 'may');
       const englishTest = new URL(page.url()).searchParams.get('test');
       await page.reload({ waitUntil: 'domcontentloaded' });
       await input.waitFor();
-      assert.equal(await input.inputValue(), 'may', 'unsubmitted spelling draft survives refresh');
+      assert.equal(await input.locator('[data-spelling-cell]').allTextContents().then(values => values.join('')), 'may', 'unsubmitted spelling draft survives refresh');
       await page.getByRole('button', { name: '确认拼写', exact: true }).click();
       await question.getByText('本题需复习', { exact: false }).waitFor();
       assert.equal(
@@ -238,7 +244,7 @@ async function main() {
         'strict case is graded on server',
       );
       await page.getByRole('button', { name: '下一题', exact: true }).click();
-      await input.fill('APPLE');
+      await fillSpelling(page, 'APPLE');
       await page.getByRole('button', { name: '确认拼写', exact: true }).click();
       await page.getByRole('heading', { name: '自测已完成 · 50%', exact: true }).waitFor();
       await page.evaluate(() => {
@@ -276,8 +282,8 @@ async function main() {
             waitUntil: 'domcontentloaded',
           }),
         ]);
-        await page.getByLabel('输入拼写', { exact: true }).fill('May');
-        await tab.getByLabel('输入拼写', { exact: true }).fill('wrong');
+        await fillSpelling(page, 'May');
+        await fillSpelling(tab, 'bad');
         await page.getByRole('button', { name: '确认拼写', exact: true }).click();
         await page.getByRole('heading', { name: '自测已完成 · 100%', exact: true }).waitFor();
         await tab.getByRole('button', { name: '确认拼写', exact: true }).click();
@@ -299,7 +305,7 @@ async function main() {
           await page.goto(`${base}/child/${child.id}/word-test?language=en&test=${shared.id}`, {
             waitUntil: 'domcontentloaded',
           });
-          await page.getByLabel('输入拼写', { exact: true }).fill('May');
+          await fillSpelling(page, 'May');
           tests.answer(
             shared.id,
             shared.items[1].id,
@@ -340,7 +346,7 @@ async function main() {
         await page.goto(`${base}/child/${child.id}/word-test?language=en&test=${offline.id}`, {
           waitUntil: 'domcontentloaded',
         });
-        await page.getByLabel('输入拼写', { exact: true }).fill('May');
+        await fillSpelling(page, 'May');
         await context.setOffline(true);
         await page.getByRole('button', { name: '确认拼写', exact: true }).click();
         await page.getByRole('button', { name: '重试确认答案', exact: true }).waitFor({ timeout: 30000 });

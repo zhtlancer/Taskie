@@ -75,6 +75,7 @@
     "test:browser:midnight-leftovers": "node scripts/smoke-midnight-leftovers.cjs",
     "test:browser:word-tests": "node scripts/smoke-word-tests.cjs",
     "test:browser:word-test-dictation": "node scripts/smoke-word-test-dictation.cjs",
+    "test:browser:word-test-spelling": "node scripts/smoke-word-test-spelling.cjs",
     "test:browser:word-books-webkit": "node scripts/smoke-word-books-webkit.cjs",
     "test:docker-word-books": "node scripts/smoke-docker-word-books.cjs"
   }

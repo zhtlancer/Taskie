@@ -64,13 +64,15 @@
             </label>
             <template v-if="form.mode === 'parent_dictation'">
               <p class="text-sm text-slate-500 dark:text-slate-400">屏幕由家长查看，孩子在纸上书写；每题显示单词、音标和释义，由家长按四级评价。</p>
+            </template>
+            <template v-if="form.mode === 'parent_dictation' || form.skill === 'write'">
               <label class="block text-sm font-bold">听写口音
                 <select v-model="form.audio_accent" aria-label="听写口音" class="ui-input block w-full mt-1">
                   <option value="uk">英音</option>
                   <option value="us">美音</option>
                 </select>
               </label>
-              <p class="text-xs text-slate-500 dark:text-slate-400">默认朗读两遍，第一遍结束后间隔 2 秒；缺少所选口音时由家长朗读。</p>
+              <p class="text-xs text-slate-500 dark:text-slate-400">默认朗读两遍，第一遍结束后间隔 2 秒；{{ form.mode === 'parent_dictation' ? '缺少所选口音时由家长朗读。' : '缺少所选口音时可根据释义继续作答。' }}</p>
             </template>
           </div>
           <WordTestBookPicker v-model="form.book_ids" :child-id="childId" :language="language" />
@@ -79,7 +81,7 @@
               >测试方式<select v-model="form.skill" :disabled="form.mode === 'parent_dictation'" aria-label="测试方式" class="ui-input block w-full mt-1">
                 <option value="recognize">认读后自评</option>
                 <option value="write">
-                  {{ language === 'zh' ? '纸上听写后自评' : form.mode === 'parent_dictation' ? '纸上听写，家长评价' : '输入拼写，系统判分' }}
+                  {{ language === 'zh' ? '纸上听写后自评' : form.mode === 'parent_dictation' ? '纸上听写，家长评价' : '字母框拼写，系统判分' }}
                 </option>
               </select></label
             >
@@ -404,7 +406,7 @@ const childId = computed(() => String(route.params.id || '')),
 const testId = computed(() => (typeof route.query.test === 'string' ? route.query.test : ''));
 const initialForm = () => ({
   book_ids: typeof route.query.book === 'string' && route.query.book.length <= 100 ? [route.query.book] : [],
-  skill: 'recognize',
+  skill: language.value === 'en' ? 'write' : 'recognize',
   mode: 'self',
   audio_accent: 'uk',
   scope_filter: 'all',
@@ -833,7 +835,7 @@ function nextQuestion() {
   currentItemId.value = activeTest.value.items.find((item) => !item.result)?.id || currentItemId.value;
   stopAudio();
   restoreQuestion();
-  nextTick(() => questionPanel.value?.focus());
+  nextTick(() => (questionPanel.value?.querySelector('[data-spelling-input]') || questionPanel.value)?.focus());
 }
 async function retryWrong() {
   if (busy.value || !activeTest.value || !wrongItems.value.length) return;
