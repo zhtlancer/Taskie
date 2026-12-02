@@ -114,7 +114,7 @@ let globalDb = null;
 
 // The newest database version this code knows. A rollback must not run an older image on a data
 // directory that a newer one already upgraded: refuse to start instead of misreading it.
-const SCHEMA_VERSION = 48;
+const SCHEMA_VERSION = 49;
 
 function initDb(db) {
   const found = db.pragma('user_version', { simple: true });
@@ -848,6 +848,19 @@ function initDb(db) {
       }
       db.exec('CREATE INDEX IF NOT EXISTS idx_homework_content_pending ON homework_records(content_pending, assigned_date)');
       db.pragma('user_version = 48');
+    })();
+  }
+  // v49: parent-guided English dictation, frozen accent and four-level assessments.
+  if (db.pragma('user_version', { simple: true }) < 49) {
+    db.transaction(() => {
+      const { DICTATION_COLUMNS } = require('./word-test-dictation');
+      for (const [table, definitions] of Object.entries(DICTATION_COLUMNS)) {
+        const columns = db.pragma(`table_info(${table})`).map(column => column.name);
+        for (const [name, definition] of Object.entries(definitions)) {
+          if (!columns.includes(name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${definition}`);
+        }
+      }
+      db.pragma('user_version = 49');
     })();
   }
   require('./homework-content').validateHomeworkContent(db);

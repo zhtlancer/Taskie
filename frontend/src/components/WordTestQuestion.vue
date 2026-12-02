@@ -6,7 +6,7 @@
   >
     <p class="text-sm text-slate-500 dark:text-slate-400">
       第 {{ item.position + 1 }} / {{ total }} 题 ·
-      {{ language === 'en' && skill === 'write' ? '拼写由系统判分' : '揭晓后自行评定' }}
+      {{ dictation ? '家长听写 · 纸上书写后由家长评价' : spelling ? '拼写由系统判分' : '揭晓后自行评定' }}
     </p>
     <p v-if="showText" class="text-center text-3xl font-black [overflow-wrap:anywhere]" data-test-word>
       <template v-if="language === 'zh'">
@@ -51,8 +51,25 @@
       </div>
     </template>
     <template v-else>
-      <p v-if="item.phonetic && !spelling" class="text-center font-mono">/{{ item.phonetic }}/</p>
-      <div class="flex flex-wrap gap-2">
+      <p v-if="phonetic && !spelling" class="text-center font-mono">/{{ phonetic }}/</p>
+      <div v-if="dictation" class="space-y-2">
+        <p class="text-sm text-slate-500 dark:text-slate-400">
+          {{ audioAccent === 'us' ? '美音' : '英音' }} · 每次读两遍，两遍之间间隔 2 秒
+        </p>
+        <div class="flex flex-wrap gap-2">
+          <button type="button" :disabled="busy || !dictationClip" class="ui-button-secondary" @click="readDictation">
+            {{ playbackStatus && playbackStatus !== 'done' ? '重新朗读两遍' : '朗读两遍' }}
+          </button>
+          <button v-if="playbackStatus && playbackStatus !== 'done'" type="button" class="ui-button-secondary" @click="stop">停止朗读</button>
+        </div>
+        <p v-if="playbackStatus" role="status" class="text-xs text-brand-700 dark:text-brand-300">
+          {{ { first: '正在朗读第 1 遍…', waiting: '间隔 2 秒后朗读第 2 遍…', second: '正在朗读第 2 遍…', done: '两遍朗读已结束，可核对书写结果。' }[playbackStatus] }}
+        </p>
+        <p v-if="!dictationClip" role="status" class="text-xs text-amber-700 dark:text-amber-300">
+          本题未保存{{ audioAccent === 'us' ? '美音' : '英音' }}发音，可由家长朗读后继续听写。
+        </p>
+      </div>
+      <div v-else class="flex flex-wrap gap-2">
         <button
           v-for="clip in clips"
           :key="clip.id"
@@ -64,18 +81,18 @@
           播放{{ clip.label }}
         </button>
       </div>
-      <p v-if="!clips.length" class="text-xs text-slate-500 dark:text-slate-400">
+      <p v-if="!dictation && !clips.length" class="text-xs text-slate-500 dark:text-slate-400">
         {{
           item.audio_refs === null
             ? '本题未保存发音来源，不会自动换用当前词典读音；可继续文字练习。'
             : '本题未保存学习发音，可继续文字练习。'
         }}
       </p>
-      <p v-if="spelling || revealed || item.result" class="text-lg [overflow-wrap:anywhere]">
+      <p v-if="dictation || spelling || revealed || item.result" class="text-lg [overflow-wrap:anywhere]">
         {{ item.meaning_zh || item.meaning_en }}
       </p>
       <p
-        v-if="(spelling || revealed || item.result) && item.meaning_zh && item.meaning_en"
+        v-if="(dictation || spelling || revealed || item.result) && item.meaning_zh && item.meaning_en"
         class="text-sm text-slate-500 dark:text-slate-400 [overflow-wrap:anywhere]"
       >
         {{ item.meaning_en }}
@@ -86,7 +103,17 @@
     </p>
     <button v-if="language === 'zh' && showText && testId" type="button" :disabled="busy || pending" class="ui-button-secondary" @click="learningOpen = true">标记问题 / 加入学习</button>
     <template v-if="!item.result">
-      <template v-if="spelling">
+      <div v-if="dictation" class="space-y-3">
+        <p class="text-sm font-bold">请家长根据孩子纸上书写的结果评价</p>
+        <div class="grid grid-cols-2 gap-3">
+          <button v-for="grade in DICTATION_GRADES" :key="grade.value" type="button" :disabled="busy || pending" :class="grade.value === 'fluent' ? 'ui-button-primary' : 'ui-button-secondary'" class="min-h-16 flex flex-col items-center justify-center gap-1" @click="gradeAnswer(grade.value)">
+            <span class="font-bold">{{ grade.label }}</span>
+            <span class="text-xs">{{ grade.description }}</span>
+          </button>
+        </div>
+        <p class="text-xs text-slate-500 dark:text-slate-400">熟练、犹豫计为独立写对；需提示、不会列为需复习。评价后可手动进入下一题。</p>
+      </div>
+      <template v-else-if="spelling">
         <label class="block text-sm font-bold"
           >输入拼写<input
             :value="typed"
@@ -150,7 +177,7 @@
           : 'bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-200'
       "
     >
-      {{ item.result === 'correct' ? '本题正确' : '本题需复习' }}
+      {{ dictation ? `家长评价：${dictationGradeName(item.grade)} · ${item.result === 'correct' ? '独立写对' : '需复习'}` : item.result === 'correct' ? '本题正确' : '本题需复习' }}
       <p v-if="spelling" class="mt-1 [overflow-wrap:anywhere]">
         首次拼写：{{ item.typed_answer || '（空白）' }} · 正确拼写：{{ item.text }}
       </p>
@@ -171,6 +198,7 @@ import WordTestLearningModal from './WordTestLearningModal.vue';
 import { audioClips } from '../utils/englishAudio';
 import { playDictionaryAudio, stopDictionaryAudio } from '../utils/dictionaryAudio';
 import { speakWord } from '../utils/sound';
+import { DICTATION_GRADES, dictationGradeName, createDictationPlayback } from '../utils/wordTestDictation';
 const props = defineProps({
   item: { type: Object, required: true },
   language: String,
@@ -182,11 +210,15 @@ const props = defineProps({
   pending: Boolean,
   testId: String,
   childId: String,
+  mode: { type: String, default: 'self' },
+  audioAccent: { type: String, default: 'uk' },
+  autoPlay: { type: Boolean, default: true },
 });
-defineEmits(['reveal', 'answer', 'update:typed', 'learning-busy', 'learning-saved']);
+const emit = defineEmits(['reveal', 'answer', 'update:typed', 'learning-busy', 'learning-saved']);
 const strokeChar = ref(''), learningOpen = ref(false);
 const isHanzi = char => /\p{Script=Han}/u.test(char);
-const spelling = computed(() => props.language === 'en' && props.skill === 'write');
+const dictation = computed(() => props.language === 'en' && props.mode === 'parent_dictation');
+const spelling = computed(() => props.language === 'en' && props.skill === 'write' && !dictation.value);
 const showText = computed(
   () =>
     Boolean(props.item.result) ||
@@ -194,12 +226,37 @@ const showText = computed(
 );
 const clips = computed(() => audioClips(props.item.audio_refs || [])),
   audioError = ref('');
+const dictationClip = computed(() => clips.value.find(clip => clip.accent === props.audioAccent));
+const phonetic = computed(() => dictation.value
+  ? dictationClip.value?.phonetic || (clips.value.length ? '' : props.item.phonetic)
+  : props.item.phonetic);
+const playbackStatus = ref('');
+const playback = createDictationPlayback({ play: playDictionaryAudio, stop: stopDictionaryAudio });
 let serial = 0;
 function stop() {
   serial++;
-  stopDictionaryAudio();
+  playback.cancel();
   globalThis.speechSynthesis?.cancel();
   audioError.value = '';
+  playbackStatus.value = '';
+}
+async function readDictation() {
+  stop();
+  const request = serial;
+  try {
+    await playback.run(dictationClip.value?.url, state => {
+      if (request === serial) playbackStatus.value = state;
+    });
+  } catch (error) {
+    if (request === serial) {
+      playbackStatus.value = '';
+      audioError.value = `${error?.message || '发音播放失败'}。请点“朗读两遍”重试，也可由家长朗读。`;
+    }
+  }
+}
+function gradeAnswer(grade) {
+  stop();
+  emit('answer', grade);
 }
 async function play(url) {
   const request = ++serial;
@@ -215,6 +272,18 @@ function speak() {
   else audioError.value = '此浏览器没有可用朗读。';
 }
 watch(() => props.item.id, stop);
+let automaticKey = '';
+watch(() => [props.item.id, props.item.result, props.mode, props.audioAccent, props.busy, props.pending], () => {
+  if (!dictation.value) return;
+  stop();
+  if (props.item.result || props.busy || props.pending || !props.autoPlay) return;
+  const key = JSON.stringify([props.item.id, props.audioAccent]);
+  if (automaticKey === key) return;
+  automaticKey = key;
+  if (dictationClip.value && globalThis.document?.visibilityState !== 'hidden') readDictation();
+}, { immediate: true });
+const visibilityChanged = () => { if (document.visibilityState === 'hidden') stop(); };
+globalThis.document?.addEventListener('visibilitychange', visibilityChanged);
 watch(() => [props.item.id, props.language, props.skill, showText.value], () => { strokeChar.value = ''; learningOpen.value = false; });
-onBeforeUnmount(stop);
+onBeforeUnmount(() => { stop(); globalThis.document?.removeEventListener('visibilitychange', visibilityChanged); });
 </script>

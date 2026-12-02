@@ -55,13 +55,31 @@
       >
         <h2 class="font-bold">{{ language === 'zh' ? '语文字词' : '英语单词' }}自测</h2>
         <fieldset :disabled="writing || Boolean(pendingCreate) || !createReady" class="space-y-4 min-w-0">
+          <div v-if="language === 'en'" class="space-y-3">
+            <label class="block text-sm font-bold">练习模式
+              <select v-model="form.mode" aria-label="练习模式" class="ui-input block w-full mt-1">
+                <option value="self">孩子自测</option>
+                <option value="parent_dictation">家长听写</option>
+              </select>
+            </label>
+            <template v-if="form.mode === 'parent_dictation'">
+              <p class="text-sm text-slate-500 dark:text-slate-400">屏幕由家长查看，孩子在纸上书写；每题显示单词、音标和释义，由家长按四级评价。</p>
+              <label class="block text-sm font-bold">听写口音
+                <select v-model="form.audio_accent" aria-label="听写口音" class="ui-input block w-full mt-1">
+                  <option value="uk">英音</option>
+                  <option value="us">美音</option>
+                </select>
+              </label>
+              <p class="text-xs text-slate-500 dark:text-slate-400">默认朗读两遍，第一遍结束后间隔 2 秒；缺少所选口音时由家长朗读。</p>
+            </template>
+          </div>
           <WordTestBookPicker v-model="form.book_ids" :child-id="childId" :language="language" />
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <label class="block text-sm font-bold"
-              >测试方式<select v-model="form.skill" aria-label="测试方式" class="ui-input block w-full mt-1">
+              >测试方式<select v-model="form.skill" :disabled="form.mode === 'parent_dictation'" aria-label="测试方式" class="ui-input block w-full mt-1">
                 <option value="recognize">认读后自评</option>
                 <option value="write">
-                  {{ language === 'zh' ? '纸上听写后自评' : '输入拼写，系统判分' }}
+                  {{ language === 'zh' ? '纸上听写后自评' : form.mode === 'parent_dictation' ? '纸上听写，家长评价' : '输入拼写，系统判分' }}
                 </option>
               </select></label
             >
@@ -106,7 +124,7 @@
           class="ui-button-primary w-full"
           @click="createTest"
         >
-          {{ writing ? '正在保存…' : pendingCreate ? '重试确认创建' : '开始自测' }}
+          {{ writing ? '正在保存…' : pendingCreate ? '重试确认创建' : form.mode === 'parent_dictation' ? '开始听写' : '开始自测' }}
         </button>
       </section>
 
@@ -126,7 +144,7 @@
           >
             <h2 class="text-lg font-black [overflow-wrap:anywhere]">{{ activeTest.title }}</h2>
             <p class="text-sm">
-              已确认 {{ activeTest.answered_count }} / {{ activeTest.total_count }} 题 · 正确
+              已确认 {{ activeTest.answered_count }} / {{ activeTest.total_count }} 题 · {{ parentDictation ? '独立写对' : '正确' }}
               {{ activeTest.correct_count }} 题
             </p>
             <p class="text-xs text-slate-500 dark:text-slate-400 [overflow-wrap:anywhere]">
@@ -155,6 +173,8 @@
                 :item="currentItem"
                 :language="activeTest.language"
                 :skill="activeTest.skill"
+                :mode="activeTest.mode"
+                :audio-accent="activeTest.audio_accent"
                 :total="activeTest.total_count"
                 :revealed="revealed"
                 v-model:typed="typed"
@@ -201,12 +221,17 @@
           >
             <h2 class="text-lg font-black">自测已完成 · {{ accuracy }}%</h2>
             <p class="text-sm">
-              共 {{ activeTest.total_count }} 题，正确 {{ activeTest.correct_count }} 题，需复习
+              共 {{ activeTest.total_count }} 题，{{ parentDictation ? '独立写对' : '正确' }} {{ activeTest.correct_count }} 题，需复习
               {{ wrongItems.length }} 题。
             </p>
+            <div v-if="parentDictation" class="grid grid-cols-2 sm:grid-cols-4 gap-2" aria-label="家长评价统计">
+              <p v-for="grade in DICTATION_GRADES" :key="grade.value" class="rounded-xl bg-slate-50 dark:bg-slate-800 p-3 text-sm">
+                {{ grade.label }}：{{ activeTest.items.filter(item => item.grade === grade.value).length }} 题
+              </p>
+            </div>
             <p class="text-xs text-slate-500 dark:text-slate-400">
               {{
-                activeTest.language === 'en' && activeTest.skill === 'write'
+                parentDictation ? '本场由家长根据纸上听写结果评价，熟练、犹豫计为独立写对。' : activeTest.language === 'en' && activeTest.skill === 'write'
                   ? '拼写由服务端按本场固定的大小写规则判分。'
                   : '本场结果来自认读或纸上听写后的自评。'
               }}
@@ -261,7 +286,7 @@
                 <span class="min-w-0 flex-1 [overflow-wrap:anywhere]"
                   >{{ item.position + 1 }}.
                   {{ item.result || activeTest.skill !== 'write' ? item.text : '待作答题目' }} ·
-                  {{ resultName(item.result) }}</span
+                  {{ item.grade ? dictationGradeName(item.grade) : resultName(item.result) }}</span
                 >
                 <button
                   v-if="item.result"
@@ -285,6 +310,9 @@
               :item="reviewItem"
               :language="activeTest.language"
               :skill="activeTest.skill"
+              :mode="activeTest.mode"
+              :audio-accent="activeTest.audio_accent"
+              :auto-play="false"
               :total="activeTest.total_count"
               :revealed="true"
               :typed="reviewItem.typed_answer || ''"
@@ -368,6 +396,7 @@ import { newRequestId } from '../utils/requestId';
 import { wordTestDrafts, wordTestScope } from '../utils/wordTestDrafts';
 import { notifyWordBooks } from '../composables/useWordBooks';
 import { stopDictionaryAudio } from '../utils/dictionaryAudio';
+import { DICTATION_GRADES, dictationGradeName } from '../utils/wordTestDictation';
 const route = useRoute(),
   router = useRouter();
 const childId = computed(() => String(route.params.id || '')),
@@ -376,6 +405,8 @@ const testId = computed(() => (typeof route.query.test === 'string' ? route.quer
 const initialForm = () => ({
   book_ids: typeof route.query.book === 'string' && route.query.book.length <= 100 ? [route.query.book] : [],
   skill: 'recognize',
+  mode: 'self',
+  audio_accent: 'uk',
   scope_filter: 'all',
   order_mode: 'ordered',
   limit: 200,
@@ -407,6 +438,7 @@ const busy = computed(() => writing.value || detailLoading.value || learningBusy
   currentItem = computed(() => activeTest.value?.items.find((item) => item.id === currentItemId.value));
 const reviewItem = computed(() => activeTest.value?.items.find((item) => item.id === reviewItemId.value));
 const wrongItems = computed(() => activeTest.value?.items.filter((item) => item.result === 'wrong') || []);
+const parentDictation = computed(() => activeTest.value?.mode === 'parent_dictation');
 const answersConsistent = computed(() => {
   const test = activeTest.value;
   return Boolean(
@@ -494,6 +526,9 @@ function validForm(value) {
     value.book_ids.length <= 200 &&
     value.book_ids.every((id) => typeof id === 'string' && id && id.length <= 100) &&
     ['recognize', 'write'].includes(value.skill) &&
+    ['self', 'parent_dictation'].includes(value.mode ?? 'self') &&
+    ['uk', 'us'].includes(value.audio_accent ?? 'uk') &&
+    (value.mode !== 'parent_dictation' || value.skill === 'write') &&
     ['all', 'unmastered', 'error_prone'].includes(value.scope_filter) &&
     ['ordered', 'shuffle'].includes(value.order_mode) &&
     Number.isSafeInteger(value.limit) &&
@@ -517,6 +552,8 @@ function restoreCreate() {
       form.value = {
         book_ids: [...value.book_ids],
         skill: value.skill,
+        mode: value.mode ?? 'self',
+        audio_accent: value.audio_accent ?? 'uk',
         scope_filter: value.scope_filter,
         order_mode: value.order_mode,
         limit: value.limit,
@@ -564,9 +601,9 @@ function restoreQuestion() {
           throw new Error('本题草稿无法核对，请先读取保存状态。');
         if (entry.attempt) {
           const body = entry.attempt.body,
-            spelling = activeTest.value.language === 'en' && activeTest.value.skill === 'write';
+            spelling = activeTest.value.language === 'en' && activeTest.value.skill === 'write' && !parentDictation.value;
           if (
-            spelling
+            parentDictation.value ? !DICTATION_GRADES.some(grade => grade.value === body.grade) : spelling
               ? typeof body.typed_answer !== 'string' || body.typed_answer.length > 1000
               : !['correct', 'wrong'].includes(body.result)
           )
@@ -591,6 +628,9 @@ function saveQuestionDraft(attempt = pendingAnswer.value) {
     attempt,
   );
 }
+watch(() => form.value.mode, mode => {
+  if (mode === 'parent_dictation') form.value.skill = 'write';
+}, { flush: 'sync' });
 watch(form, saveCreateDraft, { deep: true, flush: 'sync' });
 watch(
   [typed, revealed],
@@ -742,11 +782,11 @@ async function answer(result) {
   draftError.value = '';
   try {
     const requestId = newRequestId(),
-      spelling = activeTest.value.language === 'en' && activeTest.value.skill === 'write';
+      spelling = activeTest.value.language === 'en' && activeTest.value.skill === 'write' && !parentDictation.value;
     const attempt = pendingAnswer.value || {
       request_id: requestId,
       target: { test_id: id, item_id: itemId },
-      body: { request_id: requestId, ...(spelling ? { typed_answer: typed.value } : { result }) },
+      body: { request_id: requestId, ...(parentDictation.value ? { grade: result } : spelling ? { typed_answer: typed.value } : { result }) },
     };
     saveQuestionDraft(attempt);
     pendingAnswer.value = attempt;

@@ -6,6 +6,7 @@ const { reading } = require('./character-imports.service');
 const { normalizeAudioRefs } = require('../utils/english-audio');
 const { compareSpellingAnswer, normalizeEnglishCategories } = require('../utils/english-word');
 const { CATEGORIES } = require('./characters.service');
+const DICTATION_GRADES = { fluent: 'correct', hesitant: 'correct', prompted: 'wrong', unknown: 'wrong' };
 const fail = (status, message) => ({ status, message });
 const parse = (value) => JSON.parse(value || '[]');
 const requireId = (id) => {
@@ -105,6 +106,7 @@ class WordTestsService {
   }
   create(data, actor) {
     this.child(data.child_id, actor);
+    const mode = data.mode ?? 'self', accent = data.audio_accent ?? 'uk';
     const normalized = {
       child_id: data.child_id,
       language: data.language,
@@ -114,12 +116,18 @@ class WordTestsService {
       order_mode: data.order_mode ?? 'ordered',
       limit: data.limit ?? 200,
       request_id: data.request_id,
+      // Omitted fields retain legacy request fingerprints for uncertain retries.
+      ...(data.mode !== undefined ? { mode } : {}),
+      ...(data.audio_accent !== undefined ? { audio_accent: accent } : {}),
     };
     if (
       !['zh', 'en'].includes(normalized.language) ||
       !['recognize', 'write'].includes(normalized.skill) ||
       !['all', 'unmastered', 'error_prone'].includes(normalized.scope_filter) ||
       !['ordered', 'shuffle'].includes(normalized.order_mode) ||
+      !['self', 'parent_dictation'].includes(mode) ||
+      !['uk', 'us'].includes(accent) ||
+      (mode === 'parent_dictation' && (data.language !== 'en' || data.skill !== 'write')) ||
       !normalized.book_ids.length ||
       !Number.isSafeInteger(normalized.limit) ||
       normalized.limit < 1 ||
@@ -202,7 +210,7 @@ class WordTestsService {
             ...normalized,
             books: books.map(({ id, name }) => ({ id, name })),
             created_by: actor.role,
-            title: `${data.language === 'zh' ? '字词' : '英语'}${data.skill === 'write' ? (data.language === 'en' ? '拼写' : '书写') : '认读'}自测 · ${books[0].name}${books.length > 1 ? `等 ${books.length} 本` : ''}`,
+            title: `${mode === 'parent_dictation' ? '英语家长听写' : `${data.language === 'zh' ? '字词' : '英语'}${data.skill === 'write' ? (data.language === 'en' ? '拼写' : '书写') : '认读'}自测`} · ${books[0].name}${books.length > 1 ? `等 ${books.length} 本` : ''}`,
             excluded_no_definition: missing.size,
             excluded_invalid_pinyin: invalid.size,
           },
@@ -217,8 +225,8 @@ class WordTestsService {
       now = new Date().toISOString();
     this.db
       .prepare(
-        `INSERT INTO word_tests(id,child_id,language,skill,title,book_ids_json,book_names_json,scope_filter,order_mode,total_count,created_by,parent_test_id,created_at,excluded_no_definition,excluded_invalid_pinyin)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        `INSERT INTO word_tests(id,child_id,language,skill,title,book_ids_json,book_names_json,scope_filter,order_mode,total_count,created_by,parent_test_id,created_at,excluded_no_definition,excluded_invalid_pinyin,mode,audio_accent)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       )
       .run(
         id,
@@ -236,6 +244,8 @@ class WordTestsService {
         now,
         data.excluded_no_definition || 0,
         data.excluded_invalid_pinyin || 0,
+        data.mode || 'self',
+        data.audio_accent || 'uk',
       );
     const add = this.db
       .prepare(`INSERT INTO word_test_items(id,test_id,language,position,source_id,character_id,english_word_id,text,pinyin,phonetic,meaning_zh,meaning_en,strict_case,audio_refs,source_books_json)
@@ -276,9 +286,10 @@ class WordTestsService {
   answer(testId, itemId, data, actor) {
     const { test } = this.item(testId, itemId, actor);
     requireId(data.request_id);
-    const spelling = test.language === 'en' && test.skill === 'write';
+    const dictation = test.mode === 'parent_dictation';
+    const spelling = test.language === 'en' && test.skill === 'write' && !dictation;
     if (
-      spelling
+      dictation ? typeof data.grade !== 'string' || !Object.hasOwn(DICTATION_GRADES, data.grade) : spelling
         ? typeof data.typed_answer !== 'string' || data.typed_answer.length > 1000
         : !['correct', 'wrong'].includes(data.result)
     )
@@ -287,7 +298,7 @@ class WordTestsService {
       request_id: data.request_id,
       test_id: testId,
       item_id: itemId,
-      ...(spelling ? { typed_answer: data.typed_answer } : { result: data.result }),
+      ...(dictation ? { grade: data.grade } : spelling ? { typed_answer: data.typed_answer } : { result: data.result }),
     };
     return this.db.transaction(() =>
       formSubmission(
@@ -299,7 +310,7 @@ class WordTestsService {
           const current = this.item(testId, itemId, actor);
           if (current.test.status === 'completed' || current.item.result !== null)
             throw fail(409, '本题已确认，首次答案不可修改，请读取已保存结果');
-          const result = spelling
+          const result = dictation ? DICTATION_GRADES[data.grade] : spelling
             ? compareSpellingAnswer(data.typed_answer, current.item.text, Boolean(current.item.strict_case))
                 .is_correct
               ? 'correct'
@@ -308,9 +319,9 @@ class WordTestsService {
           const now = new Date().toISOString();
           this.db
             .prepare(
-              'UPDATE word_test_items SET typed_answer=?,result=?,answer_request_id=?,answered_by=?,answered_at=? WHERE id=?',
+              'UPDATE word_test_items SET typed_answer=?,result=?,answer_request_id=?,answered_by=?,answered_at=?,grade=? WHERE id=?',
             )
-            .run(spelling ? data.typed_answer : null, result, data.request_id, actor.role, now, itemId);
+            .run(spelling ? data.typed_answer : null, result, data.request_id, actor.role, now, dictation ? data.grade : null, itemId);
           const counts = this.db
             .prepare(
               "SELECT COUNT(*) answered,COALESCE(SUM(result='correct'),0) correct FROM word_test_items WHERE test_id=? AND result IS NOT NULL",

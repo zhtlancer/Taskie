@@ -5,6 +5,7 @@ const { cleanText } = require('../utils/word-book');
 const { parsePinyinInput } = require('../utils/pinyin-input');
 const { validateEnglishWord, compareSpellingAnswer } = require('../utils/english-word');
 const { normalizeAudioRefs } = require('../utils/english-audio');
+const { DICTATION_COLUMNS, dictationTableDefinition } = require('./word-test-dictation');
 const compact = (sql) =>
   sql
     .replace(/--[^\n]*/g, '')
@@ -29,6 +30,14 @@ const bad = () => {
   throw new Error('备份独立测试数据或约束无效');
 };
 function validateWordTests(db) {
+  // Earlier migrations also validate existing tables before advancing their
+  // version. Preserve already-present newer columns rather than treating them
+  // as the old schema; current-version backups must still contain every column.
+  const hasDictationColumns = Object.entries(DICTATION_COLUMNS).every(([table, definitions]) => {
+    const columns = db.pragma(`table_info(${table})`).map(column => column.name);
+    return Object.keys(definitions).every(name => columns.includes(name));
+  });
+  const dictationSchema = db.pragma('user_version', { simple: true }) >= 49 || hasDictationColumns;
   const definitions = [
     ...fs
       .readFileSync(path.join(__dirname, 'schema.sql'), 'utf8')
@@ -38,7 +47,8 @@ function validateWordTests(db) {
   ].filter((match) => /^(?:word_test|idx_word_test)/.test(match[1] || match[2]));
   for (const match of definitions) {
     const actual = db.prepare('SELECT sql FROM sqlite_master WHERE name=?').get(match[1] || match[2])?.sql;
-    if (!actual || compact(actual) !== compact(match[0])) bad();
+    const expected = dictationSchema ? dictationTableDefinition(match[0], match[2]) : match[0];
+    if (!actual || compact(actual) !== compact(expected)) bad();
   }
   const tests = db.prepare('SELECT * FROM word_tests').all(),
     byId = new Map(tests.map((test) => [test.id, test]));
@@ -76,6 +86,11 @@ function validateWordTests(db) {
       test.excluded_invalid_pinyin < 0
     )
       bad();
+    const dictation = dictationSchema && test.mode === 'parent_dictation';
+    if (dictationSchema && (
+      !['self', 'parent_dictation'].includes(test.mode) || !['uk', 'us'].includes(test.audio_accent) ||
+      (dictation && (test.language !== 'en' || test.skill !== 'write'))
+    )) bad();
     for (const id of ids) {
       const live = db.prepare('SELECT child_id,language FROM word_books WHERE id=?').get(id);
       if (live && (live.child_id !== test.child_id || live.language !== test.language)) bad();
@@ -87,7 +102,8 @@ function validateWordTests(db) {
         parent.status !== 'completed' ||
         parent.child_id !== test.child_id ||
         parent.language !== test.language ||
-        parent.skill !== test.skill
+        parent.skill !== test.skill ||
+        (dictationSchema && (parent.mode !== test.mode || parent.audio_accent !== test.audio_accent))
       )
         bad();
     }
@@ -161,6 +177,7 @@ function validateWordTests(db) {
           item.answer_request_id !== null
         )
           bad();
+        if (dictationSchema && item.grade !== null) bad();
         continue;
       }
       if (
@@ -170,7 +187,11 @@ function validateWordTests(db) {
         typeof item.answer_request_id !== 'string'
       )
         bad();
-      const spelling = !zh && test.skill === 'write';
+      const spelling = !zh && test.skill === 'write' && !dictation;
+      if (dictationSchema && (dictation
+        ? !Object.hasOwn({ fluent: 1, hesitant: 1, prompted: 1, unknown: 1 }, item.grade) ||
+          (['fluent', 'hesitant'].includes(item.grade) ? 'correct' : 'wrong') !== item.result
+        : item.grade !== null)) bad();
       if (
         spelling
           ? typeof item.typed_answer !== 'string' ||
@@ -187,7 +208,7 @@ function validateWordTests(db) {
       const body = {
         test_id: test.id,
         item_id: item.id,
-        ...(spelling ? { typed_answer: item.typed_answer } : { result: item.result }),
+        ...(dictation ? { grade: item.grade } : spelling ? { typed_answer: item.typed_answer } : { result: item.result }),
       };
       if (
         !receipt ||
