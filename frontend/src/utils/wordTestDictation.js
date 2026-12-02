@@ -25,7 +25,10 @@ export function createDictationPlayback({ play, stop, setTimer = setTimeout, cle
     if (!url) throw new Error('本题没有所选口音的词典发音');
     onState('first');
     const first = await play(url);
-    if (request !== serial || first?.aborted) return { aborted: true };
+    if (request !== serial || first?.aborted) {
+      if (request === serial) onState('');
+      return { aborted: true };
+    }
     onState('waiting');
     const waited = await new Promise(resolve => {
       settleGap = resolve;
@@ -38,7 +41,10 @@ export function createDictationPlayback({ play, stop, setTimer = setTimeout, cle
     if (!waited || request !== serial) return { aborted: true };
     onState('second');
     const second = await play(url);
-    if (request !== serial || second?.aborted) return { aborted: true };
+    if (request !== serial || second?.aborted) {
+      if (request === serial) onState('');
+      return { aborted: true };
+    }
     onState('done');
     return { ended: true };
   }

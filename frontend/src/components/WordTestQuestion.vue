@@ -190,6 +190,9 @@
     <WordTestLearningModal v-if="learningOpen" :key="item.id" :test-id="testId" :child-id="childId" :item="item" @close="learningOpen = false" @busy="$emit('learning-busy', $event)" @saved="learningOpen = false; $emit('learning-saved', $event)" />
   </section>
 </template>
+<script>
+let activeDictation = null;
+</script>
 <script setup>
 import { computed, ref, watch, onBeforeUnmount } from 'vue';
 import HanziGrid from './HanziGrid.vue';
@@ -232,17 +235,24 @@ const phonetic = computed(() => dictation.value
   : props.item.phonetic);
 const playbackStatus = ref('');
 const playback = createDictationPlayback({ play: playDictionaryAudio, stop: stopDictionaryAudio });
-let serial = 0;
+let serial = 0, ownsAudio = false;
 function stop() {
   serial++;
-  playback.cancel();
+  if (activeDictation === stop) activeDictation = null;
+  if (ownsAudio) {
+    ownsAudio = false;
+    playback.cancel();
+  }
   globalThis.speechSynthesis?.cancel();
   audioError.value = '';
   playbackStatus.value = '';
 }
 async function readDictation() {
+  if (activeDictation && activeDictation !== stop) activeDictation();
   stop();
   const request = serial;
+  ownsAudio = true;
+  activeDictation = stop;
   try {
     await playback.run(dictationClip.value?.url, state => {
       if (request === serial) playbackStatus.value = state;
@@ -252,6 +262,11 @@ async function readDictation() {
       playbackStatus.value = '';
       audioError.value = `${error?.message || '发音播放失败'}。请点“朗读两遍”重试，也可由家长朗读。`;
     }
+  } finally {
+    if (request === serial) {
+      ownsAudio = false;
+      if (activeDictation === stop) activeDictation = null;
+    }
   }
 }
 function gradeAnswer(grade) {
@@ -259,12 +274,16 @@ function gradeAnswer(grade) {
   emit('answer', grade);
 }
 async function play(url) {
+  if (activeDictation && activeDictation !== stop) activeDictation();
   const request = ++serial;
+  ownsAudio = true;
   audioError.value = '';
   try {
     await playDictionaryAudio(url);
   } catch (err) {
     if (request === serial) audioError.value = err?.message || '发音播放失败。';
+  } finally {
+    if (request === serial) ownsAudio = false;
   }
 }
 function speak() {
