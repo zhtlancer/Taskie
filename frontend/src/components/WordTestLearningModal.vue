@@ -5,8 +5,8 @@
     <form @submit.prevent="save">
       <fieldset :disabled="saving || draft.available || draft.pending" class="space-y-4 min-w-0">
         <div v-if="chars.length > 1" role="group" aria-label="选择要标记的字词" class="flex flex-wrap gap-2">
-          <button type="button" class="ui-button-secondary" :aria-pressed="form.index === -1" @click="form.index = -1">整个词：{{ item.text }}</button>
-          <button v-for="(char, index) in chars" :key="index" type="button" class="ui-button-secondary" :aria-pressed="form.index === index" @click="form.index = index">只标「{{ char }}」<span v-if="chars.indexOf(char) !== chars.lastIndexOf(char)">（第 {{ index + 1 }} 字）</span></button>
+          <button type="button" :class="form.index === -1 ? 'ui-button-primary' : 'ui-button-secondary'" :aria-pressed="form.index === -1" @click="form.index = -1">整个词：{{ item.text }}</button>
+          <button v-for="(char, index) in chars" :key="index" type="button" :class="form.index === index ? 'ui-button-primary' : 'ui-button-secondary'" :aria-pressed="form.index === index" @click="form.index = index">只标「{{ char }}」<span v-if="chars.indexOf(char) !== chars.lastIndexOf(char)">（第 {{ index + 1 }} 字）</span></button>
         </div>
         <p v-else class="text-center text-3xl font-black">{{ item.text }}</p>
         <div class="space-y-2">
@@ -28,6 +28,7 @@ import UiDialog from './UiDialog.vue';
 import FormDraftNotice from './FormDraftNotice.vue';
 import { useFormDraft } from '../composables/useFormDraft';
 import { useAsyncScope } from '../composables/useAsyncScope';
+import { getDataGeneration } from '../utils/session';
 import api from '../api/client';
 const props = defineProps({ testId: String, childId: String, item: { type: Object, required: true } });
 const emit = defineEmits(['close', 'saved', 'busy']);
@@ -39,6 +40,7 @@ const reasons = [
 const form = reactive({ index: -1, reasons: [] });
 const target = computed(() => form.index < 0 ? props.item.text : chars.value[form.index]);
 const saving = ref(false), error = ref('');
+const generation = getDataGeneration();
 const { capture } = useAsyncScope(() => [props.testId, props.item.id, props.childId], () => emit('close'));
 const draft = useFormDraft({ kind: 'word-test-learning', child_id: props.childId, record_id: `${props.testId}:${props.item.id}` }, {
   read: () => ({ form: { index: form.index, reasons: [...form.reasons] } }),
@@ -56,7 +58,7 @@ async function save() {
   saving.value = true; emit('busy', true); error.value = '';
   try {
     const attempt = draft.prepare({ character_index: form.index < 0 ? null : form.index, reasons: [...form.reasons] });
-    const result = await api.markWordTestLearning(props.testId, props.item.id, { ...attempt.body, request_id: attempt.request_id }, { silentError: true, preserveError: true });
+    const result = await api.markWordTestLearning(props.testId, props.item.id, { ...attempt.body, request_id: attempt.request_id }, generation);
     if (!current()) return;
     draft.complete(); emit('saved', result);
   } catch (err) {
