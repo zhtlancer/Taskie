@@ -9,8 +9,22 @@
       {{ language === 'en' && skill === 'write' ? '拼写由系统判分' : '揭晓后自行评定' }}
     </p>
     <p v-if="showText" class="text-center text-3xl font-black [overflow-wrap:anywhere]" data-test-word>
-      {{ item.text }}
+      <template v-if="language === 'zh'">
+        <template v-for="(char, index) in Array.from(item.text)" :key="index">
+          <button
+            v-if="isHanzi(char)"
+            type="button"
+            :disabled="busy"
+            :aria-label="`查看「${char}」的笔画动画`"
+            class="min-h-11 min-w-11 rounded-xl hover:bg-brand-50 dark:hover:bg-brand-900/40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-500 disabled:opacity-50"
+            @click="strokeChar = char"
+          >{{ char }}</button>
+          <template v-else>{{ char }}</template>
+        </template>
+      </template>
+      <template v-else>{{ item.text }}</template>
     </p>
+    <p v-if="language === 'zh' && showText" class="text-center text-xs text-slate-500 dark:text-slate-400">点击汉字查看笔画动画</p>
     <template v-if="language === 'zh'">
       <p
         v-if="skill === 'write' || revealed || item.result"
@@ -23,15 +37,17 @@
         系统朗读可能与多音字拼音不同，请以本题拼音核对；没有声音也可纸上听写和自评。
       </p>
       <div v-if="skill === 'write' && (revealed || item.result)" class="flex flex-wrap justify-center gap-3">
-        <HanziGrid
+        <button
           v-for="(char, index) in Array.from(item.text)"
           :key="index"
-          :character="char"
-          :size="140"
-          mode="static"
-          :show-controls="false"
-          :auto-play="false"
-        />
+          type="button"
+          :disabled="busy || !isHanzi(char)"
+          :aria-label="`查看「${char}」的田字格笔画动画`"
+          class="rounded-2xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-500 disabled:opacity-50"
+          @click="strokeChar = char"
+        >
+          <HanziGrid :character="char" :size="140" mode="static" :show-controls="false" :auto-play="false" />
+        </button>
       </div>
     </template>
     <template v-else>
@@ -138,11 +154,17 @@
         首次拼写：{{ item.typed_answer || '（空白）' }} · 正确拼写：{{ item.text }}
       </p>
     </div>
+    <UiDialog v-if="strokeChar" :title="`笔画动画 ·「${strokeChar}」`" @close="strokeChar = ''">
+      <div class="flex flex-col items-center gap-3">
+        <HanziGrid :key="strokeChar" :character="strokeChar" :size="240" :auto-play="true" />
+      </div>
+    </UiDialog>
   </section>
 </template>
 <script setup>
 import { computed, ref, watch, onBeforeUnmount } from 'vue';
 import HanziGrid from './HanziGrid.vue';
+import UiDialog from './UiDialog.vue';
 import { audioClips } from '../utils/englishAudio';
 import { playDictionaryAudio, stopDictionaryAudio } from '../utils/dictionaryAudio';
 import { speakWord } from '../utils/sound';
@@ -157,6 +179,8 @@ const props = defineProps({
   pending: Boolean,
 });
 defineEmits(['reveal', 'answer', 'update:typed']);
+const strokeChar = ref('');
+const isHanzi = char => /\p{Script=Han}/u.test(char);
 const spelling = computed(() => props.language === 'en' && props.skill === 'write');
 const showText = computed(
   () =>
@@ -186,5 +210,6 @@ function speak() {
   else audioError.value = '此浏览器没有可用朗读。';
 }
 watch(() => props.item.id, stop);
+watch(() => [props.item.id, props.language, props.skill, showText.value], () => { strokeChar.value = ''; });
 onBeforeUnmount(stop);
 </script>

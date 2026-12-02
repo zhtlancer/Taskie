@@ -162,8 +162,26 @@ async function main() {
       assert.ok(testId);
       assert.equal(tests.get(testId, parent).total_count, 2);
       assert.equal(tests.list({ child_id: child.id, language: 'zh' }, parent).items.length, 1);
+      assert.equal(await question.getByRole('button', { name: /笔画动画/ }).count(), 0, 'dictation does not expose characters before revealing');
       await question.getByRole('button', { name: '核对字形', exact: true }).click();
       assert.equal((await question.locator('svg').count()) > 0, true, 'paper-writing grid is present');
+      const beforeStrokes = tests.get(testId, parent);
+      const strokeTrigger = question.getByRole('button', { name: '查看「长」的笔画动画', exact: true });
+      assert.ok(await strokeTrigger.evaluate(el => el.getBoundingClientRect().height >= 44 && el.getBoundingClientRect().width >= 44));
+      await strokeTrigger.click();
+      const strokes = page.getByRole('dialog', { name: '笔画动画 ·「长」', exact: true });
+      await strokes.locator('svg path').first().waitFor({ state: 'attached' });
+      await strokes.getByRole('button', { name: '⏸️ 暂停', exact: true }).waitFor();
+      assert.ok(await strokes.evaluate(el => el.scrollWidth <= el.clientWidth), 'stroke animation fits narrow screens');
+      assert.equal(await page.evaluate(() => document.body.style.overflow), 'hidden');
+      await page.keyboard.press('Escape');
+      await strokes.waitFor({ state: 'detached' });
+      assert.equal(await strokeTrigger.evaluate(el => el === document.activeElement), true, 'closing restores the clicked character focus');
+      await question.getByRole('button', { name: '查看「长」的田字格笔画动画', exact: true }).click();
+      await strokes.getByRole('button', { name: '⏸️ 暂停', exact: true }).waitFor();
+      await strokes.getByRole('button', { name: '关闭', exact: true }).click();
+      await strokes.waitFor({ state: 'detached' });
+      assert.deepEqual(tests.get(testId, parent), beforeStrokes, 'viewing strokes does not reveal pinyin or submit an answer');
       if (width === 320) {
         const h = held((url) => url.endsWith('/answer'));
         release = h.release;
@@ -407,8 +425,33 @@ async function main() {
         await question.getByRole('button', { name: '记住了', exact: true }).click();
         await page.getByRole('heading', { name: '自测已完成 · 100%', exact: true }).waitFor();
       }
+      // Recognition words offer each character independently, without revealing pinyin or changing the test.
+      const strokeBook = books.create({ child_id: child.id, language: 'zh', name: '笔画动画词本' }, parent);
+      const strokeWord = chars.createCharacter({ child_id: child.id, char: '学校', pinyin: 'xué xiào' });
+      books.add(strokeBook.id, { character_id: strokeWord.id }, parent);
+      const strokeTest = tests.create({ child_id: child.id, language: 'zh', skill: 'recognize', book_ids: [strokeBook.id], request_id: requestId() }, parent);
+      await page.goto(`${base}/child/${child.id}/word-test?language=zh&test=${strokeTest.id}`, { waitUntil: 'domcontentloaded' });
+      for (const character of ['学', '校']) {
+        await question.getByRole('button', { name: `查看「${character}」的笔画动画`, exact: true }).click();
+        const animation = page.getByRole('dialog', { name: `笔画动画 ·「${character}」`, exact: true });
+        await animation.locator('svg path').first().waitFor({ state: 'attached' });
+        await animation.getByRole('button', { name: '⏸️ 暂停', exact: true }).waitFor();
+        await animation.getByRole('button', { name: '关闭', exact: true }).click();
+        await animation.waitFor({ state: 'detached' });
+      }
+      assert.equal(await question.getByText('xué xiào', { exact: true }).count(), 0, 'stroke animation does not reveal recognition pinyin');
+      assert.equal(tests.get(strokeTest.id, parent).answered_count, 0);
+      await question.getByRole('button', { name: '揭晓拼音', exact: true }).click();
+      await question.getByRole('button', { name: '还不熟', exact: true }).click();
+      await page.getByRole('heading', { name: '自测已完成 · 0%', exact: true }).waitFor();
+      await page.getByText('查看本场题目与首次答案', { exact: true }).click();
+      await page.getByRole('button', { name: '查看已确认第 1 题', exact: true }).click();
+      await question.getByRole('button', { name: '查看「校」的笔画动画', exact: true }).click();
+      await page.getByRole('dialog', { name: '笔画动画 ·「校」', exact: true }).getByRole('button', { name: '⏸️ 暂停', exact: true }).waitFor();
+      await page.getByRole('button', { name: '关闭', exact: true }).click();
+      assert.equal(tests.get(strokeTest.id, parent).items[0].result, 'wrong', 'reviewing strokes retains the first answer');
       console.log(
-        `PASS ${width}/${theme}: book entrance, polyphones, paper grid, history, restore, English spelling and ${width === 320 ? 'lost responses/network/concurrent tabs/child role' : 'layout'}`,
+        `PASS ${width}/${theme}: book entrance, polyphones, paper grid, clickable stroke animations, review, history, restore, English spelling and ${width === 320 ? 'lost responses/network/concurrent tabs/child role' : 'layout'}`,
       );
     } catch (error) {
       await reportBrowserFailure(`word-tests-${width}`, error, context);
