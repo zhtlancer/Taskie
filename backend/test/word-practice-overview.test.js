@@ -1,0 +1,76 @@
+const { test }=require('node:test');
+const assert=require('node:assert/strict');
+const { createTestApp,cleanupTestApp,familyInstant }=require('./helper');
+const parent={role:'parent'};
+async function fixture(t){
+  t.mock.timers.enable({apis:['Date'],now:new Date(familyInstant('2026-12-03','00:10:00'))});
+  const c=createTestApp({dictDir:null});await c.app.ready();
+  t.after(async()=>{await c.app.close();cleanupTestApp(c);c.db.close();});
+  const {childrenService,charactersService:chars,englishWordsService:words,wordPracticeService:practice,wordTestsService:tests}=c.app.services;
+  const child=childrenService.createChild({name:'加练汇总'}),other=childrenService.createChild({name:'其他孩子'}),actor={role:'child',child_id:child.id};
+  const zh=chars.createCharacter({child_id:child.id,char:'云',pinyin:'yún'}),en=words.createWord({child_id:child.id,word:'May',definition_zh:'五月'});
+  let serial=0;const id=()=>`practice-overview-${++serial}`;
+  const add=(language='zh',entry=zh,skills=['write'])=>practice.add(child.id,language,entry.id,{skills,request_id:id()},actor);
+  const start=(language='zh',more={})=>practice.start(child.id,language,{skill:'write',request_id:id(),...more},actor);
+  const answer=(session,data={result:'correct'})=>tests.answer(session.id,session.items[0].id,{...data,request_id:id()},actor);
+  const call=(method,path,body,who=actor,headers={})=>c.app.inject({method,url:`/api${path}`,payload:body,headers:{authorization:'Bearer '+c.app.jwt.sign({...who,epoch:c.app.sessionEpoch()}),...headers}});
+  return {...c,child,other,actor,zh,en,chars,words,practice,tests,id,add,start,answer,call};
+}
+test('today summary counts actual answer dates, unfinished groups and latest retake per word/skill without read effects',async t=>{
+  const c=await fixture(t);c.add();const session=c.start();
+  t.mock.timers.setTime(new Date(familyInstant('2026-12-03','00:15:00')).getTime());
+  c.answer(session,{result:'wrong'});
+  const retry=c.tests.retryWrong(session.id,{request_id:c.id()},c.actor);
+  t.mock.timers.setTime(new Date(familyInstant('2026-12-03','00:16:00')).getTime());c.answer(retry);
+  const summary=c.practice.overview(c.child.id,'zh',c.actor).summary;
+  assert.equal(summary.practiced,1);assert.equal(summary.attempts,2);assert.equal(summary.needs_practice,0);assert.equal(summary.improved,1);
+  assert.equal(summary.items[0].first_result,'again');assert.equal(summary.items[0].latest_result,'good');assert.equal(summary.items[0].next_due_date,'2026-12-04');
+  assert.equal(summary.items[0].test_id,retry.id);
+  const before=c.db.serialize();c.practice.overview(c.child.id,'zh',c.actor);c.practice.attention(c.child.id,c.actor);assert.deepEqual(c.db.serialize(),before);
+  t.mock.timers.setTime(new Date(familyInstant('2026-12-04','00:01:00')).getTime());
+  assert.equal(c.practice.overview(c.child.id,'zh',c.actor).summary.practiced,0,'business midnight clears the actual-day report');
+});
+test('summary includes answered items in unfinished sessions, distinct skills, parent hesitation and frozen renamed/deleted sources',async t=>{
+  const c=await fixture(t);const other=c.words.createWord({child_id:c.child.id,word:'June',definition_zh:'六月'});
+  c.add('en',c.en,['write','recognize']);c.add('en',other);const session=c.start('en',{mode:'parent_dictation'});
+  const may=session.items.find(row=>row.text==='May');c.tests.answer(session.id,may.id,{grade:'hesitant',request_id:c.id()},c.actor);
+  let summary=c.practice.overview(c.child.id,'en',c.actor).summary;
+  assert.equal(summary.practiced,1);assert.equal(summary.needs_practice,1);assert.equal(summary.items[0].latest_result,'hinted');
+  const recognize=c.practice.start(c.child.id,'en',{skill:'recognize',request_id:c.id()},c.actor);c.answer(recognize);
+  summary=c.practice.overview(c.child.id,'en',c.actor).summary;assert.equal(summary.practiced,2);
+  c.words.updateWord(c.en.id,{word:'July',expected_version:c.words.getWord(c.en.id).version},parent);
+  summary=c.practice.overview(c.child.id,'en',c.actor).summary;
+  assert.ok(summary.items.every(row=>row.text==='May'&&!row.source_available&&row.next_due_date===null));
+  c.db.prepare('DELETE FROM english_words WHERE id=?').run(c.en.id);
+  assert.equal(c.practice.overview(c.child.id,'en',c.actor).summary.practiced,2,'frozen answered records outlive the queue and entry');
+});
+test('parent-only summary separates languages, pending carryover, active groups and remaining items with correct ownership',async t=>{
+  const c=await fixture(t);c.add('zh',c.zh,['recognize','write']);c.add('en',c.en);
+  c.start();
+  t.mock.timers.setTime(new Date(familyInstant('2026-12-04')).getTime());
+  const result=await c.call('GET',`/children/${c.child.id}/word-practice-summary`,undefined,parent);
+  assert.equal(result.statusCode,200);assert.equal(result.json().date,'2026-12-04');
+  const [zh,en]=result.json().languages;
+  assert.deepEqual(zh,{language:'zh',pending:1,carry_pending:1,ongoing_groups:1,remaining:1});assert.equal(en.pending,1);assert.equal(en.ongoing_groups,0);
+  assert.equal((await c.call('GET',`/children/${c.child.id}/word-practice-summary`)).statusCode,403);
+  assert.equal((await c.call('GET',`/children/${c.other.id}/word-practice?language=zh`)).statusCode,403);
+});
+test('bulk removal is atomic, pending only, owned and language scoped; retries never delete fresh additions',async t=>{
+  const c=await fixture(t);c.add('zh',c.zh,['recognize','write']);c.add('en',c.en);
+  const items=c.practice.overview(c.child.id,'zh',c.actor).items,english=c.practice.overview(c.child.id,'en',c.actor).items[0];
+  const path=`/children/${c.child.id}/word-practice/zh/remove-items`;
+  assert.equal((await c.call('POST',path,{ids:[items[0].id,english.id]})).statusCode,403);
+  assert.equal(c.practice.overview(c.child.id,'zh',c.actor).items.length,2);
+  assert.equal((await c.call('POST',path,{ids:items.map(row=>row.id)},c.actor,{'X-Taskie-Data-Generation':'old-generation'})).statusCode,409);
+  c.start();
+  assert.equal((await c.call('POST',path,{ids:items.map(row=>row.id)})).statusCode,409);
+  assert.equal(c.practice.overview(c.child.id,'zh',c.actor).items.length,2);
+  const pending=items.find(row=>row.skill==='recognize');
+  assert.equal((await c.call('POST',path,{ids:[pending.id,pending.id]})).json().removed,1);
+  c.add('zh',c.zh,['recognize']);
+  assert.equal((await c.call('POST',path,{ids:[pending.id]})).json().removed,0);
+  assert.equal(c.practice.overview(c.child.id,'zh',c.actor).items.length,2);
+  assert.equal((await c.call('POST',path,{ids:[]})).statusCode,400);
+  assert.equal((await c.call('POST',path,{ids:Array(401).fill('x')})).statusCode,400);
+  assert.equal((await c.call('POST',path,{ids:[english.id]},{role:'child',child_id:c.other.id})).statusCode,403);
+});

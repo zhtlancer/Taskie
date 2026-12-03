@@ -233,6 +233,8 @@ test('word practice start pins modal generation & form network message, and remo
   assert.equal(sent.at(-1).headers.get('X-Taskie-Data-Generation'), 'result-opened-gen');
   await api.collectWordStudyPractice('batch-1', { selections:[], request_id:'collect-study-1' }, 'study-opened-gen');
   assert.equal(sent.at(-1).headers.get('X-Taskie-Data-Generation'), 'study-opened-gen');
+  await api.removeWordPracticeItems('a','en',{ids:['queue-1']},'queue-loaded-gen');
+  assert.equal(sent.at(-1).headers.get('X-Taskie-Data-Generation'), 'queue-loaded-gen');
 
   await api.removeWordPractice('a', 'item-1', 'loaded-gen', { silentError: true, preserveError: true });
   assert.equal(sent.at(-1).headers.get('X-Taskie-Data-Generation'), 'loaded-gen');

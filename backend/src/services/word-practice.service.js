@@ -1,5 +1,5 @@
 const { generateId } = require('../utils/crypto');
-const { getTodayDate } = require('../utils/date');
+const { getTodayDate, formatDate, shiftDate } = require('../utils/date');
 const { formSubmission } = require('../utils/form-submission');
 const { wordTestSnapshot } = require('../utils/word-test-snapshot');
 const { recordWordMemory } = require('../utils/word-memory');
@@ -26,7 +26,61 @@ class WordPracticeService {
       s.points, s.earned_date FROM word_practice_sessions s JOIN word_tests t ON t.id = s.test_id
       WHERE t.child_id = ? AND t.language = ? AND (t.status = 'in_progress' OR s.earned_date = ?) ORDER BY t.created_at DESC, t.rowid DESC`)
       .all(childId, language, date);
-    return { date, language, items, sessions };
+    return { date, language, items, sessions, summary:this.results(childId, language, date) };
+  }
+  results(childId, language, date) {
+    // The surrounding UTC days contain every possible family-day instant, including DST changes.
+    const rows = this.db.prepare(`SELECT i.*, t.skill, t.mode FROM word_test_items i
+      JOIN word_tests t ON t.id=i.test_id JOIN word_practice_sessions p ON p.test_id=t.id
+      WHERE t.child_id=? AND t.language=? AND i.answered_at>=? AND i.answered_at<?
+      ORDER BY i.answered_at, i.rowid`).all(childId, language, `${shiftDate(date,-1)}T00:00:00.000Z`, `${shiftDate(date,2)}T00:00:00.000Z`);
+    const grouped = new Map(); let attempts = 0;
+    for (const row of rows) {
+      if (formatDate(new Date(row.answered_at)) !== date) continue;
+      attempts++;
+      const result = row.mode === 'parent_dictation' ? row.grade === 'fluent' ? 'good' : row.grade === 'unknown' ? 'again' : 'hinted'
+        : row.result === 'correct' ? 'good' : 'again';
+      const key = JSON.stringify([row.source_id,row.text,row.skill]);
+      const previous = grouped.get(key);
+      grouped.set(key, { key, source_id:row.source_id, text:row.text, skill:row.skill,
+        first_result:previous?.first_result || result, latest_result:result, attempts:(previous?.attempts || 0)+1,
+        test_id:row.test_id, answered_at:row.answered_at });
+    }
+    const items = [...grouped.values()].reverse().map(row => {
+      const entry = this.entries.entry(row.source_id, language);
+      const available = Boolean(entry && entry.child_id === childId && (entry.char || entry.word) === row.text);
+      const state = available ? this.db.prepare(`SELECT next_due_date FROM word_study_states WHERE ${language === 'zh' ? 'character_id' : 'english_word_id'}=? AND skill=?`).get(row.source_id,row.skill) : null;
+      return { ...row, source_available:available, next_due_date:state?.next_due_date || null };
+    });
+    return { practiced:items.length, attempts, needs_practice:items.filter(row=>row.latest_result !== 'good').length,
+      improved:items.filter(row=>row.first_result !== 'good' && row.latest_result === 'good').length, items };
+  }
+  attention(childId, actor) {
+    this.tests.child(childId,actor);
+    const date=getTodayDate();
+    const languages=['zh','en'].map(language=>{
+      const pending=this.db.prepare(`SELECT COUNT(*) n,COALESCE(SUM(queued_date<?),0) carry FROM word_practice_queue
+        WHERE child_id=? AND language=? AND test_id IS NULL`).get(date,childId,language);
+      const ongoing=this.db.prepare(`SELECT COUNT(*) groups,COALESCE(SUM(t.total_count-t.answered_count),0) remaining
+        FROM word_practice_sessions p JOIN word_tests t ON t.id=p.test_id WHERE t.child_id=? AND t.language=? AND t.status='in_progress'`).get(childId,language);
+      return { language,pending:pending.n,carry_pending:pending.carry,ongoing_groups:ongoing.groups,remaining:ongoing.remaining };
+    });
+    return { date,languages };
+  }
+  removeMany(childId, language, ids, actor) {
+    this.scope(childId,language,actor);
+    if (!Array.isArray(ids) || !ids.length || ids.length > 400 || ids.some(id=>typeof id !== 'string' || !id || id.length>100)) throw fail(400,'请选择 1 至 400 项待练技能');
+    return this.db.transaction(()=>{
+      const rows=[...new Set(ids)].map(id=>this.db.prepare('SELECT * FROM word_practice_queue WHERE id=?').get(id));
+      for (const row of rows) {
+        if (!row) continue; // A repeated removal is harmless, including a lost response retry.
+        if (row.child_id!==childId || row.language!==language) throw fail(403,'不能移除其他孩子或语言的加练');
+        if (row.test_id) throw fail(409,'所选项目已开始练习，请重新读取清单后整理');
+      }
+      const remove=this.db.prepare('DELETE FROM word_practice_queue WHERE id=?');
+      rows.filter(Boolean).forEach(row=>remove.run(row.id));
+      return { removed:rows.filter(Boolean).length };
+    })();
   }
   add(childId, language, entryId, data, actor) {
     this.scope(childId, language, actor);

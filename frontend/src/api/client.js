@@ -204,6 +204,8 @@ export const api = {
   getWordTest: (id, signal, options) => get(`/word-tests/${id}`, undefined, signal, options),
   createWordTest: (data, options) => idempotentPost('/word-tests', data, options),
   getWordPractice: (childId, language, signal, options) => get(`/children/${childId}/word-practice`, { language }, signal, options),
+  getWordPracticeSummary: (childId, signal, options) => get(`/children/${childId}/word-practice-summary`, undefined, signal, options),
+  removeWordPracticeItems: (childId, language, data, generation) => post(`/children/${childId}/word-practice/${language}/remove-items`, data, formOptions(generation ?? getDataGeneration())),
   addWordPractice: (childId, language, entryId, data, generation) => post(`/children/${childId}/word-practice/${language}/${entryId}`, data, formOptions(generation ?? getDataGeneration())),
   removeWordPractice: (childId, id, generation, options = {}) => remove(`/children/${childId}/word-practice/items/${id}`, { ...options, headers: { ...generationHeaders(generation ?? getDataGeneration()), ...options.headers } }),
   startWordPractice: (childId, language, data, generation) => post(`/children/${childId}/word-practice/${language}/start`, data, formOptions(generation ?? getDataGeneration())),

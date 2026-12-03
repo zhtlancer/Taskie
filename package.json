@@ -81,6 +81,7 @@
     "test:browser:lookup-learning": "node scripts/smoke-lookup-learning.cjs",
     "test:browser:word-practice": "node scripts/smoke-word-practice.cjs",
     "test:browser:word-test-practice": "node scripts/smoke-word-test-practice.cjs",
-    "test:browser:word-study-practice": "node scripts/smoke-word-study-practice.cjs"
+    "test:browser:word-study-practice": "node scripts/smoke-word-study-practice.cjs",
+    "test:browser:word-practice-manage": "node scripts/smoke-word-practice-manage.cjs"
   }
 }

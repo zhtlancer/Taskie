@@ -1,5 +1,11 @@
 const { generationWrite } = require('../utils/data-generation');
 module.exports = async function wordPracticeRoutes(app, { wordPracticeService: practice }) {
+  app.get('/children/:id/word-practice-summary', async (request, reply) => {
+    try {
+      if (request.user.role !== 'parent') throw { status:403,message:'需要家长权限' };
+      return practice.attention(request.params.id,request.user);
+    } catch (error) { return reply.code(error.status || 500).send({error:error.message || '加练摘要读取失败'}); }
+  });
   app.get('/children/:id/word-practice', async (request, reply) => {
     try { return practice.overview(request.params.id, request.query?.language, request.user); }
     catch (error) { return reply.code(error.status || 500).send({ error: error.message || '加练清单读取失败' }); }
@@ -12,4 +18,6 @@ module.exports = async function wordPracticeRoutes(app, { wordPracticeService: p
     practice.start(request.params.id, request.params.language, request.body || {}, request.user)));
   app.post('/word-study/batches/:id/practice', generationWrite(app, request =>
     practice.collectStudy(request.params.id, request.body || {}, request.user)));
+  app.post('/children/:id/word-practice/:language/remove-items', generationWrite(app, request =>
+    practice.removeMany(request.params.id,request.params.language,request.body?.ids,request.user)));
 };

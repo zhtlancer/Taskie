@@ -202,6 +202,16 @@
             <p v-for="label in item.unavailable" :key="label">{{ label }}暂不可用</p>
             <button type="button" :disabled="refreshing || actionLocked" class="min-h-11 min-w-11 mt-1 px-3 rounded-xl bg-white dark:bg-slate-900 font-bold disabled:opacity-50" @click="loadDashboard()">重新读取摘要</button>
           </div>
+          <section v-if="item.practice?.languages.some(row => row.pending || row.ongoing_groups)" data-child-practice class="mb-4 rounded-2xl bg-violet-50 dark:bg-violet-950/30 p-3 space-y-2" :aria-label="`${item.child.name}的字词加练摘要`">
+            <h4 class="text-sm font-bold text-violet-800 dark:text-violet-200">字词加练 · 自愿安排</h4>
+            <router-link v-for="row in item.practice.languages.filter(row => row.pending || row.ongoing_groups)" :key="row.language"
+              :to="{path:`/child/${item.child.id}/word-study`,query:{language:row.language},hash:'#today-practice'}"
+              class="flex flex-wrap min-h-11 items-center gap-x-2 gap-y-1 text-xs text-violet-800 dark:text-violet-200" :data-practice-language="row.language">
+              <strong>{{ row.language === 'zh' ? '语文字词' : '英语单词' }}</strong>
+              <span>待练 {{ row.pending }} 项<span v-if="row.carry_pending">（跨日 {{ row.carry_pending }} 项）</span> · 未完成 {{ row.ongoing_groups }} 组<span v-if="row.ongoing_groups">（剩余 {{ row.remaining }} 项）</span> →</span>
+            </router-link>
+            <p class="text-xs text-slate-500 dark:text-slate-400">按技能计项，包含此前未完成内容；不计入必做或家长待办数量。</p>
+          </section>
 
           <!-- Progress Bar & Count -->
           <div class="bg-slate-50 dark:bg-slate-800 rounded-2xl p-4 border border-slate-100 dark:border-slate-700 mb-4">
@@ -562,16 +572,21 @@ async function loadDashboard({ afterWrite = false } = {}) {
     if (!current()) return;
     const statsPromises = children.map(async child => {
       const unavailable = [];
-      const [stats, week, adhoc, goals, time, timer, classes, tasks] = await Promise.all([
+      const [stats, week, adhoc, goals, time, timer, classes, tasks, practice] = await Promise.all([
         api.getChildStats(child.id, signal, silent), api.getWeeklySummary(child.id, signal, silent),
         api.getAdhocTasks(child.id, signal, silent), api.getChildGoals(child.id, signal, silent),
         optional('作业用时', () => api.getTimeStats(child.id, date, date, signal, silent), unavailable),
         optional('当前计时', () => api.getCurrentTimer(child.id, signal, silent), unavailable),
         optional('课外班概览', () => api.getOutsideClassStats(child.id, signal, silent), unavailable),
-        optional('待办摘要', () => api.getDailyTasks(child.id, date, signal, silent), unavailable)
+        optional('待办摘要', () => api.getDailyTasks(child.id, date, signal, silent), unavailable),
+        optional('字词加练', async () => {
+          const result=await api.getWordPracticeSummary(child.id,signal,silent);
+          if(result.date!==date)throw new Error('加练日期尚未同步');
+          return result;
+        },unavailable)
       ]);
       return { child, stats, week, adhoc, goals: activeGoals(goals), time, timer: timer?.timer ? withClock(timer.timer) : null,
-        classOverview: classes ? classOverview(classes) : null, attention: tasks ? taskAttention(tasks, goals, date) : null, unavailable };
+        classOverview: classes ? classOverview(classes) : null, attention: tasks ? taskAttention(tasks, goals, date) : null, practice, unavailable };
     });
     const unavailable = [];
     const result = await Promise.all([Promise.all(statsPromises),
