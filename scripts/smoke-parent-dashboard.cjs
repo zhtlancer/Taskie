@@ -99,10 +99,13 @@ async function main() {
       assert.equal(db.prepare('SELECT status FROM reward_redemptions WHERE id=?').get(redemptions[0].id).status, 'approved');
       assert.equal((await api('GET', `/children/${child.id}/stats`)).available_points, availableBefore);
       const rejectedReward = rewards.locator(`[data-todo-redemption="${redemptions[1].id}"]`);
+      const readyRefresh = () => page.getByRole('button', { name: '刷新总览', exact: true, disabled: false }).waitFor();
       await rejectedReward.getByRole('button', { name: '拒绝并释放积分', exact: true }).click(); await rejectedReward.waitFor({ state: 'detached' });
+      await readyRefresh();
       assert.equal((await api('GET', `/children/${child.id}/stats`)).available_points, availableBefore + 5);
       for (const request of redemptions.slice(2)) await api('POST', `/redemptions/${request.id}/reject`);
       await reload(); await rewards.waitFor({ state: 'detached' });
+      await readyRefresh();
       assert.match(await inbox.locator('[data-todo-count]').innerText(), /当前 4 项/);
       if (width === 390 && theme === 'light') {
         for (const [kind, url, action, retry] of [
@@ -115,14 +118,23 @@ async function main() {
           if (kind === 'skip') {
             // A refresh disables every action until all categories settle, even
             // though the previously rendered rows remain visible meanwhile.
-            let release, arrived;
+            let release, arrived, held = false;
             const gate = new Promise(resolve => { release = resolve; });
             const ready = new Promise(resolve => { arrived = resolve; });
             const pendingUrl = '**/api/outside-classes/pending-attendance';
-            const hold = async route => { arrived(); await gate; await route.continue(); };
+            const hold = async route => {
+              if (held) return route.continue();
+              held = true; arrived(); await gate; await route.continue();
+            };
             await page.route(pendingUrl, hold);
             try {
-              await reload(); await ready;
+              // Trigger refresh only if a minute poll has not already entered the
+              // held request; avoids deadlocking on the disabled refresh button.
+              await page.evaluate(() => {
+                const btn = [...document.querySelectorAll('button')].find(b => b.textContent.trim() === '刷新总览' && !b.disabled);
+                btn?.click();
+              });
+              await ready;
               await lesson.getByRole('button', { name: '确认消课', exact: true, disabled: true }).waitFor();
             } finally { release(); await page.unroute(pendingUrl, hold); }
           } else await reload();
@@ -200,7 +212,7 @@ async function main() {
         const contentUrl = '**/api/homework-content-requests';
         await page.route(contentUrl, fail); await reload(); await group.getByRole('alert').waitFor();
         assert.equal(await weeklyRow.getByRole('button', { name: '保持当前内容', exact: true }).isDisabled(), true);
-        assert.equal(await skipRow.getByRole('button', { name: '同意跳过', exact: true }).isEnabled(), true);
+        await skipRow.getByRole('button', { name: '同意跳过', exact: true, disabled: false }).waitFor();
         await page.unroute(contentUrl, fail);
         await group.getByRole('button', { name: '重新读取自动作业待补充', exact: true }).click();
         await group.getByRole('alert').waitFor({ state: 'detached' });
@@ -219,7 +231,7 @@ async function main() {
       for (const url of optionalUrls) await page.route(url, fail);
       await reload(); await card.locator('[data-partial-error]').waitFor();
       for (const text of ['作业用时', '当前计时', '课外班概览', '待办摘要']) assert.ok((await card.locator('[data-partial-error]').innerText()).includes(text));
-      assert.equal(await state.count(), 0); assert.equal(await homeworkRow.getByRole('button', { name: '生成任务', exact: true }).isEnabled(), true);
+      assert.equal(await state.count(), 0); await homeworkRow.getByRole('button', { name: '生成任务', exact: true, disabled: false }).waitFor();
       for (const url of optionalUrls) await page.unroute(url, fail);
       await card.getByRole('button', { name: '重新读取摘要', exact: true }).click(); await card.locator('[data-partial-error]').waitFor({ state: 'detached' });
 

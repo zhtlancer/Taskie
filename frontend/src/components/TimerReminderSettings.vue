@@ -22,8 +22,8 @@ import {playRestEnd} from '../utils/sound';
 import api from '../api/client';
 const props=defineProps({childId:String});
 const emit=defineEmits(['close','busy']);
-const saving=ref(false),notice=ref(''),error=ref(''),ready=ref(false),generation=getDataGeneration();
-let registration,publicKey;
+const saving=ref(false),notice=ref(''),error=ref(''),ready=ref(false);
+let registration,publicKey,generation=getDataGeneration();
 const supported=globalThis.isSecureContext && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
 if(!supported)notice.value='当前环境不支持系统推送，请使用 HTTPS 和支持推送的浏览器；iPad 需从主屏幕打开。';
 const {capture}=useAsyncScope(()=>[props.childId],()=>emit('close'));
@@ -34,7 +34,7 @@ async function prepare(){
   try{
     registration=await navigator.serviceWorker.register('/sw.js');await navigator.serviceWorker.ready;
     const data=await api.getPushKey(props.childId);
-    if(current()){publicKey=keyBytes(data.public_key);ready.value=true;if(data.delivery_error)notice.value=data.delivery_error;}
+    if(current()){generation ||= getDataGeneration();publicKey=keyBytes(data.public_key);ready.value=true;if(data.delivery_error)notice.value=data.delivery_error;}
   }catch(err){if(current())error.value=err?.message || String(err);}
 }
 onMounted(prepare);
@@ -47,7 +47,7 @@ async function enable(){
   try{
     const subscription=await subscriptionPromise;
     if(!current())return;
-    await api.subscribePush(props.childId,subscription.toJSON(),generation);
+    await api.subscribePush(props.childId,subscription.toJSON(),generation || getDataGeneration());
     if(current())notice.value='系统通知已开启。请在 iPad 通知设置中允许锁屏显示和声音；专注模式可能延后提醒。';
   }catch(err){if(current())error.value=err?.message || String(err);}
   finally{if(current()){saving.value=false;emit('busy',false);}}
@@ -59,7 +59,7 @@ async function disable(){
     const registration=await navigator.serviceWorker.getRegistration('/');
     const subscription=await registration?.pushManager.getSubscription();
     if(!current())return;
-    if(subscription)await api.unsubscribePush(props.childId,subscription.endpoint,generation);
+    if(subscription)await api.unsubscribePush(props.childId,subscription.endpoint,generation || getDataGeneration());
     if(current())notice.value='当前设备对此孩子的系统通知已关闭。';
   }catch(err){if(current())error.value=err?.message || String(err);}
   finally{if(current()){saving.value=false;emit('busy',false);}}

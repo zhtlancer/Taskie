@@ -75,6 +75,10 @@ async function main(){
         const before=c.db.prepare('SELECT COUNT(*) n FROM point_logs WHERE child_id=?').get(child.id).n;
         await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
         await page.getByText('连续两小时无操作，本次作业计时已自动结束，用时已保存；任务仍待完成。',{exact:true}).waitFor();
+        await page.getByRole('button',{name:'知道了',exact:true}).click();
+        await page.reload({waitUntil:'domcontentloaded'});
+        await page.waitForLoadState('networkidle');
+        assert.equal(await page.getByText('连续两小时无操作，本次作业计时已自动结束，用时已保存；任务仍待完成。',{exact:true}).count(),0,'acknowledged idle-stop notice must not reappear on reload');
         assert.equal(timersService.running(child.id),null);assert.equal(taskStudyService.details(task.id).sessions.length,1);
         assert.equal(c.db.prepare('SELECT is_completed FROM daily_tasks WHERE id=?').get(task.id).is_completed,0);
         assert.equal(c.db.prepare('SELECT COUNT(*) n FROM point_logs WHERE child_id=?').get(child.id).n,before);
