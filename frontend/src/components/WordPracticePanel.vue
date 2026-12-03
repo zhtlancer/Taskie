@@ -120,7 +120,7 @@ async function load() {
 }
 async function removeItem(item) {
   if (blocked.value) return;
-  const current = capture(); writing.value = true; actionError.value = '';
+  const current = capture(); writing.value = true; actionError.value = ''; actionNotice.value = '';
   try {
     await api.removeWordPractice(props.childId, item.id, loadedGeneration, { silentError:true, preserveError:true });
     if (current()) await load();
@@ -128,7 +128,7 @@ async function removeItem(item) {
   finally { if (current()) writing.value = false; }
 }
 async function started(test) {
-  startSkill.value = ''; const current = capture(); writing.value = true;
+  startSkill.value = ''; const current = capture(); writing.value = true; actionNotice.value = '';
   internalNavigation=true;
   try { await router.push(testLocation(test.id)); }
   catch { if (current()) actionError.value = '练习已创建，请重新读取清单后继续'; }
@@ -136,6 +136,7 @@ async function started(test) {
 }
 function confirmRemoval(){
   if(blocked.value)return;
+  actionNotice.value='';
   const items=filteredItems.value.filter(item=>eligibleIds.value.includes(item.id) && selected.value.includes(item.id));
   if(items.length)removal.value={generation:loadedGeneration,items:JSON.parse(JSON.stringify(items))};
 }
