@@ -1,4 +1,5 @@
 const { generateId } = require('../utils/crypto');
+const { createHash } = require('node:crypto');
 const { getTodayDate, formatDate, shiftDate } = require('../utils/date');
 const { formSubmission } = require('../utils/form-submission');
 const { wordTestSnapshot } = require('../utils/word-test-snapshot');
@@ -19,13 +20,15 @@ class WordPracticeService {
       LEFT JOIN characters c ON c.id = q.character_id LEFT JOIN english_words w ON w.id = q.english_word_id
       LEFT JOIN word_tests t ON t.id = q.test_id LEFT JOIN word_practice_sessions s ON s.test_id = q.test_id
       LEFT JOIN word_test_items i ON i.test_id = q.test_id AND i.source_id = COALESCE(q.character_id, q.english_word_id)
-      WHERE q.child_id = ? AND q.language = ? AND (q.test_id IS NULL OR t.status = 'in_progress' OR s.earned_date = ?)
+      WHERE q.child_id = ? AND q.language = ? AND (q.test_id IS NULL OR
+        (t.status = 'in_progress' AND NOT EXISTS (SELECT 1 FROM word_practice_endings e WHERE e.test_id=t.id)) OR s.earned_date = ?)
       ORDER BY q.created_at, q.rowid`).all(childId, language, date)
       .map(row => ({ ...row, categories: JSON.parse(row.categories || '[]'), status: row.test_id ? row.result ? 'completed' : 'in_progress' : 'pending' }));
     const sessions = this.db.prepare(`SELECT t.id, t.skill, t.title, t.status, t.mode, t.audio_accent, t.total_count, t.answered_count,
-      s.points, s.earned_date FROM word_practice_sessions s JOIN word_tests t ON t.id = s.test_id
-      WHERE t.child_id = ? AND t.language = ? AND (t.status = 'in_progress' OR s.earned_date = ?) ORDER BY t.created_at DESC, t.rowid DESC`)
-      .all(childId, language, date);
+      s.points, s.earned_date, e.ended_at, e.ended_date FROM word_practice_sessions s JOIN word_tests t ON t.id = s.test_id
+      LEFT JOIN word_practice_endings e ON e.test_id=t.id
+      WHERE t.child_id = ? AND t.language = ? AND ((t.status = 'in_progress' AND e.test_id IS NULL) OR s.earned_date = ? OR e.ended_date=?) ORDER BY t.created_at DESC, t.rowid DESC`)
+      .all(childId, language, date, date).map(row=>({...row,status:row.ended_at ? 'ended' : row.status}));
     return { date, language, items, sessions, summary:this.results(childId, language, date) };
   }
   results(childId, language, date) {
@@ -62,7 +65,8 @@ class WordPracticeService {
       const pending=this.db.prepare(`SELECT COUNT(*) n,COALESCE(SUM(queued_date<?),0) carry FROM word_practice_queue
         WHERE child_id=? AND language=? AND test_id IS NULL`).get(date,childId,language);
       const ongoing=this.db.prepare(`SELECT COUNT(*) groups,COALESCE(SUM(t.total_count-t.answered_count),0) remaining
-        FROM word_practice_sessions p JOIN word_tests t ON t.id=p.test_id WHERE t.child_id=? AND t.language=? AND t.status='in_progress'`).get(childId,language);
+        FROM word_practice_sessions p JOIN word_tests t ON t.id=p.test_id WHERE t.child_id=? AND t.language=? AND t.status='in_progress'
+        AND NOT EXISTS (SELECT 1 FROM word_practice_endings e WHERE e.test_id=t.id)`).get(childId,language);
       return { language,pending:pending.n,carry_pending:pending.carry,ongoing_groups:ongoing.groups,remaining:ongoing.remaining };
     });
     return { date,languages };
@@ -103,11 +107,12 @@ class WordPracticeService {
   collect(childId, language, entryId, skills) {
     const col = language === 'zh' ? 'character_id' : 'english_word_id', today = getTodayDate();
     return [...new Set(skills)].map(skill => {
-      let row = this.db.prepare(`SELECT q.id, q.test_id, i.result, t.status test_status, s.earned_date FROM word_practice_queue q
+      let row = this.db.prepare(`SELECT q.id, q.test_id, i.result, t.status test_status, s.earned_date,
+        EXISTS (SELECT 1 FROM word_practice_endings e WHERE e.test_id=q.test_id) ended FROM word_practice_queue q
         LEFT JOIN word_tests t ON t.id = q.test_id LEFT JOIN word_practice_sessions s ON s.test_id = q.test_id
         LEFT JOIN word_test_items i ON i.test_id = q.test_id AND i.source_id = q.${col}
         WHERE q.child_id = ? AND q.${col} = ? AND q.skill = ?
-        AND (q.test_id IS NULL OR t.status = 'in_progress' OR s.earned_date = ? OR q.queued_date = ?)
+        AND (q.test_id IS NULL OR (t.status = 'in_progress' AND NOT EXISTS (SELECT 1 FROM word_practice_endings e WHERE e.test_id=t.id)) OR s.earned_date = ? OR q.queued_date = ?)
         ORDER BY q.created_at, q.rowid LIMIT 1`).get(childId, entryId, skill, today, today);
       const added = !row;
       if (!row) {
@@ -116,7 +121,7 @@ class WordPracticeService {
         this.db.prepare(`INSERT INTO word_practice_queue(id,child_id,language,character_id,english_word_id,skill,queued_date,created_at)
           VALUES (?,?,?,?,?,?,?,?)`).run(row.id, childId, language, language === 'zh' ? entryId : null, language === 'en' ? entryId : null, skill, today, new Date().toISOString());
       }
-      const status = !row.test_id ? 'pending' : row.test_status === 'in_progress' ? 'in_progress' : 'completed';
+      const status = !row.test_id ? 'pending' : row.ended ? 'completed' : row.test_status === 'in_progress' ? 'in_progress' : 'completed';
       return { id:row.id, skill, added, status };
     });
   }
@@ -195,7 +200,73 @@ class WordPracticeService {
 
   active(childId, language, skill) {
     return this.db.prepare(`SELECT t.id FROM word_practice_sessions s JOIN word_tests t ON t.id = s.test_id
-      WHERE t.child_id = ? AND t.language = ? AND t.skill = ? AND t.status = 'in_progress'`).get(childId, language, skill);
+      WHERE t.child_id = ? AND t.language = ? AND t.skill = ? AND t.status = 'in_progress'
+      AND NOT EXISTS (SELECT 1 FROM word_practice_endings e WHERE e.test_id=t.id)`).get(childId, language, skill);
+  }
+  endPreview(testId, actor) {
+    const test=this.tests.get(testId,actor);
+    if (!test.practice) throw fail(400,'只能提前结束今日加练');
+    const items=test.items.filter(item=>!item.result).map(item=>{
+      const entry=this.entries.entry(item.source_id,test.language);
+      let reason='';
+      if (!entry || entry.child_id!==test.child_id) reason='原词条已删除';
+      else if ((entry.char || entry.word)!==item.text) reason='原词条已改名，请重新查询后收集';
+      else if (test.language==='zh' && entry.pinyin!==item.pinyin) reason='原词条读音已变化，请重新查询后收集';
+      else { try { wordTestSnapshot(entry,test.language,entry.pinyin,[]); } catch { reason='当前词条无法练习，请补全拼音或释义后重新收集'; } }
+      return {id:item.id,text:item.text,can_return:!reason,reason};
+    });
+    const revision=createHash('sha256').update(JSON.stringify({answered_count:test.answered_count,items})).digest('hex');
+    return {id:test.id,child_id:test.child_id,language:test.language,status:test.status,revision,
+      answered_count:test.answered_count,total_count:test.total_count,items};
+  }
+  end(testId,data,actor) {
+    const test=this.tests.get(testId,actor);
+    if (!test.practice) throw fail(400,'只能提前结束今日加练');
+    if (!['return','discard'].includes(data.remaining_action) || !Number.isSafeInteger(data.expected_answered_count) || !/^[a-f0-9]{64}$/.test(data.expected_revision || ''))
+      throw fail(400,'请选择未答项目的处理方式并重新读取本组状态');
+    const body={request_id:data.request_id,test_id:testId,remaining_action:data.remaining_action,expected_answered_count:data.expected_answered_count,expected_revision:data.expected_revision};
+    return this.db.transaction(()=>this.tests.submission('word-practice-end',body,actor,test.child_id,()=>{
+      const current=this.tests.get(testId,actor);
+      if (current.status!=='in_progress' || current.answered_count!==data.expected_answered_count)
+        throw fail(409,'本组状态已变化，请重新读取后再结束');
+      const preview=this.endPreview(testId,actor),outcomes=[];
+      if(preview.revision!==data.expected_revision)throw fail(409,'未答词条已变化，请重新打开窗口核对后再结束');
+      const rows=this.db.prepare(`SELECT q.*,r.source_test_id return_origin FROM word_practice_queue q
+        LEFT JOIN word_practice_returns r ON r.queue_id=q.id WHERE q.test_id=?`).all(testId);
+      // Keep answered queue rows for same-day collection deduplication. The session remains the history authority.
+      for (const item of current.items.filter(item=>!item.result)) {
+        for (const row of rows.filter(row=>(row.character_id || row.english_word_id)===item.source_id))
+          this.db.prepare('DELETE FROM word_practice_queue WHERE id=?').run(row.id);
+      }
+      const now=new Date().toISOString(),date=getTodayDate();
+      // Store the ending before the provenance rows (both are rolled back on any failure).
+      this.db.prepare('INSERT INTO word_practice_endings(test_id,ended_at,ended_date,ended_by,remaining_action,preview_revision,outcomes_json) VALUES (?,?,?,?,?,?,?)')
+        .run(testId,now,date,actor.role,data.remaining_action,preview.revision,'[]');
+      for (const item of current.items.filter(item=>!item.result)) {
+        const check=preview.items.find(row=>row.id===item.id);
+        if (data.remaining_action==='discard') { outcomes.push({item_id:item.id,text:item.text,status:'discarded'}); continue; }
+        if (!check.can_return) { outcomes.push({item_id:item.id,text:item.text,status:'skipped',reason:check.reason}); continue; }
+        const pending=this.db.prepare(`SELECT id FROM word_practice_queue WHERE child_id=? AND language=? AND skill=?
+          AND COALESCE(character_id,english_word_id)=? AND test_id IS NULL`).get(current.child_id,current.language,current.skill,item.source_id);
+        if (pending) { outcomes.push({item_id:item.id,text:item.text,status:'merged',queue_id:pending.id}); continue; }
+        if (this.db.prepare('SELECT COUNT(*) n FROM word_practice_queue WHERE child_id=? AND language=? AND test_id IS NULL').get(current.child_id,current.language).n>=400)
+          throw fail(409,'待练清单空间不足，请先整理待练项后重新结束本组，或选择不再安排');
+        const queueId=generateId(),old=rows.find(row=>(row.character_id || row.english_word_id)===item.source_id);
+        // A retake may share today's collection identity with its completed original.
+        // Replace only its queue projection; frozen answers remain in word_test_items.
+        this.db.prepare(`DELETE FROM word_practice_queue WHERE child_id=? AND language=? AND skill=?
+          AND COALESCE(character_id,english_word_id)=? AND queued_date=? AND test_id IS NOT NULL
+          AND (EXISTS (SELECT 1 FROM word_tests t WHERE t.id=test_id AND t.status='completed') OR
+            EXISTS (SELECT 1 FROM word_practice_endings e WHERE e.test_id=word_practice_queue.test_id))`)
+          .run(current.child_id,current.language,current.skill,item.source_id,old?.queued_date || date);
+        this.db.prepare(`INSERT INTO word_practice_queue(id,child_id,language,character_id,english_word_id,skill,queued_date,created_at)
+          VALUES (?,?,?,?,?,?,?,?)`).run(queueId,current.child_id,current.language,item.character_id,item.english_word_id,current.skill,old?.queued_date || date,old?.created_at || now);
+        this.db.prepare('INSERT INTO word_practice_returns(queue_id,source_test_id) VALUES (?,?)').run(queueId,old?.return_origin || testId);
+        outcomes.push({item_id:item.id,text:item.text,status:'returned',queue_id:queueId});
+      }
+      this.db.prepare('UPDATE word_practice_endings SET outcomes_json=? WHERE test_id=?').run(JSON.stringify(outcomes),testId);
+      return this.tests.get(testId,actor);
+    }))();
   }
   start(childId, language, data, actor) {
     this.scope(childId, language, actor);
@@ -243,7 +314,10 @@ class WordPracticeService {
       const col = test.language === 'zh' ? 'character_id' : 'english_word_id';
       const state = this.db.prepare(`SELECT next_due_date,last_review_date FROM word_study_states WHERE ${col} = ? AND skill = ?`).get(entry.id, test.skill);
       const reserved = day && this.db.prepare(`SELECT 1 FROM word_study_items i JOIN word_study_batches b ON b.id=i.batch_id WHERE b.day_id=? AND i.${col}=?`).get(day.id, entry.id);
-      if (day && !test.parent_test_id && state?.last_review_date !== today && !reserved &&
+      const returnedRetake=this.db.prepare(`SELECT 1 FROM word_practice_returns r JOIN word_practice_queue q ON q.id=r.queue_id
+        JOIN word_tests source ON source.id=r.source_test_id WHERE q.test_id=? AND COALESCE(q.character_id,q.english_word_id)=?
+        AND source.parent_test_id IS NOT NULL`).get(testId,item.source_id);
+      if (day && !test.parent_test_id && !returnedRetake && state?.last_review_date !== today && !reserved &&
           this.study.pool(day, today, day.created_at).scope_items.some(row => row.id === entry.id)) {
         this.db.prepare('UPDATE word_practice_sessions SET eligible_date=? WHERE test_id=?').run(today, testId);
       }

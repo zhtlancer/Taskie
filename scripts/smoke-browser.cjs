@@ -134,10 +134,14 @@ async function main() {
 
   // --- Backup round trip; restoring ends every session.
   await page.goto(`${base}/parent/settings`, { waitUntil: 'domcontentloaded' });
+  const createdBackup = page.waitForResponse(response => new URL(response.url()).pathname === '/api/backups' && response.request().method() === 'POST' && response.ok());
   await page.getByRole('button', { name: '立即创建备份', exact: true }).click();
+  const backupName = (await (await createdBackup).json()).name;
+  assert.ok(backupName, 'the newly created backup must have a filename');
   await page.getByText('备份已保存，可以下载到另一台设备。', { exact: true }).waitFor();
   const downloadEvent = page.waitForEvent('download');
-  await page.getByRole('button', { name: '下载备份', exact: true }).first().click();
+  // A save notice can precede the asynchronous list refresh. Wait for this exact archive.
+  await page.locator('li').filter({ hasText: backupName }).getByRole('button', { name: '下载备份', exact: true }).click();
   const archive = await (await downloadEvent).path();
   assert.ok(archive);
   await page.locator('input[accept=".gz"]').setInputFiles(archive);

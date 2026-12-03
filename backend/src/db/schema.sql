@@ -960,6 +960,21 @@ CREATE TABLE IF NOT EXISTS word_practice_queue (
   UNIQUE(child_id, character_id, skill, queued_date),
   UNIQUE(child_id, english_word_id, skill, queued_date)
 );
+-- Ending a partial group preserves its original answers without claiming completion.
+CREATE TABLE IF NOT EXISTS word_practice_endings (
+  test_id TEXT PRIMARY KEY NOT NULL REFERENCES word_practice_sessions(test_id) ON DELETE CASCADE,
+  ended_at TEXT NOT NULL,
+  ended_date TEXT NOT NULL CHECK(length(ended_date) = 10 AND date(ended_date) IS ended_date),
+  ended_by TEXT NOT NULL CHECK(ended_by IN ('parent', 'child')),
+  remaining_action TEXT NOT NULL CHECK(remaining_action IN ('return', 'discard')),
+  preview_revision TEXT NOT NULL CHECK(length(preview_revision) = 64),
+  outcomes_json TEXT NOT NULL CHECK(json_valid(outcomes_json) AND json_type(outcomes_json) = 'array')
+);
+-- Retake items retain their reward exclusion when returned to the pending queue.
+CREATE TABLE IF NOT EXISTS word_practice_returns (
+  queue_id TEXT PRIMARY KEY NOT NULL REFERENCES word_practice_queue(id) ON DELETE CASCADE,
+  source_test_id TEXT NOT NULL REFERENCES word_practice_endings(test_id) ON DELETE CASCADE
+);
 CREATE INDEX IF NOT EXISTS idx_word_practice_queue_child ON word_practice_queue(child_id, language, created_at);
 CREATE TRIGGER IF NOT EXISTS word_practice_queue_insert BEFORE INSERT ON word_practice_queue
 BEGIN

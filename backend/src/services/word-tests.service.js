@@ -46,7 +46,11 @@ class WordTestsService {
   }
   describeTest(test) {
     const practice = this.db.prepare('SELECT points, earned_date, completed_at FROM word_practice_sessions WHERE test_id = ?').get(test.id);
-    return { ...publicTest(test), ...(practice ? { practice } : {}) };
+    const ending = practice && this.db.prepare('SELECT * FROM word_practice_endings WHERE test_id=?').get(test.id);
+    return { ...publicTest(test), ...(practice ? { practice } : {}), ...(ending ? {
+      status:'ended', ending:{ ended_at:ending.ended_at, ended_date:ending.ended_date, ended_by:ending.ended_by,
+        remaining_action:ending.remaining_action, outcomes:JSON.parse(ending.outcomes_json) }
+    } : {}) };
   }
   get(id, actor) {
     const test = this.row(id, actor);
@@ -94,7 +98,7 @@ class WordTestsService {
       items = rows.slice(0, size),
       last = items.at(-1);
     return {
-      items: items.map(publicTest),
+      items: items.map(test => this.describeTest(test)),
       next_cursor: more
         ? Buffer.from(JSON.stringify({ date: last.created_at, id: last.id })).toString('base64url')
         : null,
@@ -279,6 +283,8 @@ class WordTestsService {
         test.child_id,
         () => {
           const current = this.item(testId, itemId, actor);
+          if (this.db.prepare('SELECT 1 FROM word_practice_endings WHERE test_id=?').get(testId))
+            throw fail(409, '本组已提前结束，请读取保存状态后查看记录或继续待练清单');
           if (current.test.status === 'completed' || current.item.result !== null)
             throw fail(409, '本题已确认，首次答案不可修改，请读取已保存结果');
           const result = dictation ? DICTATION_GRADES[data.grade] : spelling

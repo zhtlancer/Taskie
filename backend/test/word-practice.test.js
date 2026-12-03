@@ -130,7 +130,7 @@ test('v49 backups upgrade empty queues, v50 missing tables and forged ownership/
   const c=await fixture(t), backup=c.app.backupService;
   const original=JSON.parse(gunzipSync(fs.readFileSync(backup.getPath((await backup.create()).name))));
   const mutate=fn=>{const db=new Database(Buffer.from(original.database,'base64'));try{fn(db);return gzipSync(Buffer.from(JSON.stringify({...original,database:db.serialize().toString('base64')})));}finally{db.close();}};
-  const old=mutate(db=>{db.exec('DROP TABLE word_practice_queue; DROP TABLE word_practice_sessions');db.pragma('user_version = 49');});
+  const old=mutate(db=>{db.exec('DROP TABLE word_practice_returns; DROP TABLE word_practice_endings; DROP TABLE word_practice_queue; DROP TABLE word_practice_sessions');db.pragma('user_version = 49');});
   await backup.restore(old); assert.equal(c.db.pragma('user_version',{simple:true}),SCHEMA_VERSION); assert.deepEqual(c.list().items,[]);
   const damaged=mutate(db=>db.exec('DROP TABLE word_practice_queue'));
   await assert.rejects(backup.restore(damaged),/加练|完整性/);

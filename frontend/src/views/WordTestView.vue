@@ -167,11 +167,17 @@
               <p class="text-xs text-slate-500 dark:text-slate-400">本场实际答题会更新复习进度，不抵扣今日必做。已删除或改名的词条只保留本场结果，不更新原词条进度。</p>
               <p v-if="activeTest.parent_test_id" class="text-xs text-slate-500 dark:text-slate-400">错题复测继续记录进度，不重复发放本组奖励。</p>
               <router-link :to="{ path:`/child/${childId}/word-study`, query:{ language }, hash:'#today-practice' }" class="ui-button-secondary">返回今日加练清单 →</router-link>
+              <button v-if="activeTest.status === 'in_progress'" type="button" :disabled="busy || Boolean(pendingAnswer) || Boolean(detailError)" class="ui-button-secondary" @click="endOpen = true">提前结束本组</button>
             </template>
             <p v-if="detailError" role="alert" class="text-xs text-amber-700 dark:text-amber-300">
               {{ detailError }} 当前保留上次读取的题目。
             </p>
           </header>
+          <section v-if="activeTest.status === 'ended'" aria-label="提前结束结果" class="rounded-2xl border border-amber-200 dark:border-amber-800 p-4 space-y-3">
+            <h2 class="font-black">本组已提前结束</h2>
+            <p class="text-sm">{{ formatTime(activeTest.ending.ended_at) }} · 已确认 {{ activeTest.answered_count }}/{{ activeTest.total_count }} 项，已答结果与复习记录保留，本组无完成奖励。</p>
+            <ul class="text-sm space-y-2"><li v-for="item in activeTest.ending.outcomes" :key="item.item_id" class="break-words">{{ item.text }} · {{ {returned:'已放回待练',merged:'已合并到已有待练项',discarded:'不再安排',skipped:'未放回'}[item.status] }}{{ item.reason ? `：${item.reason}` : '' }}</li></ul>
+          </section>
           <template v-if="activeTest.status === 'in_progress' && currentItem">
             <div ref="questionPanel" tabindex="-1">
               <WordTestQuestion
@@ -372,7 +378,7 @@
             >{{
               test.status === 'completed'
                 ? `已完成 · 正确 ${test.correct_count}/${test.total_count}`
-                : `待继续 · 已确认 ${test.answered_count}/${test.total_count}`
+                : `${test.status === 'ended' ? '提前结束' : '待继续'} · 已确认 ${test.answered_count}/${test.total_count}`
             }}
             · {{ formatTime(test.created_at) }}</span
           >
@@ -391,6 +397,7 @@
     <ChildTabBar :child-id="childId" />
   </div>
     <WordPracticeCollectModal v-if="practiceOpen && activeTest && answersConsistent" :key="activeTest.id" :record="activeTest" @close="practiceOpen = false" @busy="learningBusy = $event" @practice="openPractice" />
+    <WordPracticeEndModal v-if="endOpen && activeTest" :key="activeTest.id" :test-id="activeTest.id" :child-id="childId" :language="language" :generation="detailGeneration" @close="endOpen = false" @busy="learningBusy = $event" @saved="practiceEnded" />
 </template>
 <script setup>
 import { computed, ref, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
@@ -403,6 +410,7 @@ import WordTestQuestion from '../components/WordTestQuestion.vue';
 import WordPracticeCollectModal from '../components/WordPracticeCollectModal.vue';
 import { useAsyncScope } from '../composables/useAsyncScope';
 import { getToken, getDataGeneration } from '../utils/session';
+import WordPracticeEndModal from '../components/WordPracticeEndModal.vue';
 import { newRequestId } from '../utils/requestId';
 import { wordTestDrafts, wordTestScope } from '../utils/wordTestDrafts';
 import { notifyWordBooks } from '../composables/useWordBooks';
@@ -446,7 +454,8 @@ const history = ref([]),
   nextCursor = ref(null);
 const learningBusy = ref(false);
 const practiceOpen = ref(false);
-const busy = computed(() => writing.value || detailLoading.value || learningBusy.value),
+const endOpen=ref(false),detailGeneration=ref(null);
+const busy = computed(() => writing.value || detailLoading.value || learningBusy.value || endOpen.value),
   currentItem = computed(() => activeTest.value?.items.find((item) => item.id === currentItemId.value));
 const reviewItem = computed(() => activeTest.value?.items.find((item) => item.id === reviewItemId.value));
 const wrongItems = computed(() => activeTest.value?.items.filter((item) => item.result === 'wrong') || []);
@@ -475,8 +484,10 @@ const stopAudio = () => {
   stopDictionaryAudio();
   globalThis.speechSynthesis?.cancel();
 };
+watch(endOpen,value=>{if(value)stopAudio();});
 function resetDetail() {
   practiceOpen.value = false;
+  endOpen.value=false;detailGeneration.value=null;
   learningBusy.value = false;
   detailSerial++;
   detailController?.abort();
@@ -739,7 +750,7 @@ async function loadDetail() {
       await router.replace({ query: { ...route.query, language: response.language } });
       return;
     }
-    activeTest.value = response;
+    activeTest.value = response;detailGeneration.value=getDataGeneration();
     currentItemId.value = response.items.some((item) => item.id === selected)
       ? selected
       : response.items.find((item) => !item.result)?.id || response.items[0]?.id || '';
@@ -889,6 +900,10 @@ async function retryWrong() {
       writing.value = false;
     }
   }
+}
+async function practiceEnded(result){
+  endOpen.value=false;activeTest.value=result;pendingAnswer.value=null;notice.value='本组已提前结束，已答记录与复习进度已保留。';
+  loadHistory(true);
 }
 async function markWrong() {
   if (busy.value || !activeTest.value) return;

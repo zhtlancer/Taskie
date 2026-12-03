@@ -38,6 +38,7 @@
           <button v-if="pending(skill).length || ongoing(skill)" type="button" :disabled="blocked" class="ui-button-primary" @click="begin(skill)">
             {{ ongoing(skill) ? `继续${skillName(skill)}加练` : `开始${skillName(skill)}加练（${pending(skill).length}）` }}
           </button>
+          <button v-if="ongoing(skill)" type="button" :disabled="blocked" class="ui-button-secondary" :aria-label="`提前结束${skillName(skill)}加练`" @click="ending = {id:ongoing(skill).id,generation:loadedGeneration}">提前结束本组</button>
         </div>
         <ul class="space-y-2">
           <li v-for="item in filteredItems.filter(item => item.skill === skill)" :key="item.id" class="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 dark:bg-slate-800 p-2 text-sm" :data-practice-item="item.id">
@@ -58,12 +59,17 @@
           <router-link v-for="session in data.sessions.filter(session => session.skill === skill && session.status === 'completed')" :key="session.id"
             :to="testLocation(session.id)" class="flex min-h-11 items-center text-sm text-brand-600 dark:text-brand-300">{{ session.title }} · {{ session.answered_count }} 项 · +{{ session.points }} 分 →</router-link>
         </details>
+        <details v-if="data.sessions.some(session => session.skill === skill && session.status === 'ended')">
+          <summary class="min-h-11 py-3 text-xs cursor-pointer text-slate-500 dark:text-slate-400">今日提前结束记录</summary>
+          <router-link v-for="session in data.sessions.filter(session => session.skill === skill && session.status === 'ended')" :key="session.id" :to="testLocation(session.id)" class="flex min-h-11 items-center text-sm text-brand-600 dark:text-brand-300">{{ session.title }} · 提前结束 · 已答 {{ session.answered_count }}/{{ session.total_count }} · 无完成奖励 →</router-link>
+        </details>
       </div>
       <p class="text-xs text-slate-500 dark:text-slate-400">已开始的题目保留快照和结果。调整待练技能可先移除该项，再在查询中选择技能加入；完成一组后，新收集的字词可另开一组。</p>
     </template>
     <WordLookupModal v-model="lookupOpen" :child-id="childId" />
     <WordPracticeFormModal v-if="startSkill || collectEntry" :key="collectEntry?.id || startSkill" :child-id="childId" :language="language" :skill="startSkill" :entry="collectEntry || undefined" @close="closeForm" @busy="modalBusy = $event" @saved="formSaved" />
     <WordPracticeRemoveModal v-if="removal" :child-id="childId" :language="language" :generation="removal.generation" :items="removal.items" @close="removal = null" @busy="modalBusy = $event" @saved="removedMany" />
+    <WordPracticeEndModal v-if="ending" :test-id="ending.id" :child-id="childId" :language="language" :generation="ending.generation" @close="ending = null" @busy="modalBusy = $event" @saved="ended" />
   </section>
 </template>
 <script setup>
@@ -74,6 +80,7 @@ import WordLookupModal from './WordLookupModal.vue';
 import WordPracticeFormModal from './WordPracticeFormModal.vue';
 import WordPracticeRemoveModal from './WordPracticeRemoveModal.vue';
 import WordPracticeResults from './WordPracticeResults.vue';
+import WordPracticeEndModal from './WordPracticeEndModal.vue';
 import { filterPracticeItems, selectablePracticeIds } from '../utils/wordPracticeList';
 import api from '../api/client';
 import { getDataGeneration, getToken } from '../utils/session';
@@ -86,6 +93,7 @@ const data = ref(null), loading = ref(false), readError = ref(''), actionError =
 const actionNotice=ref('');
 const writing = ref(false), modalBusy = ref(false), lookupOpen = ref(false), startSkill = ref('');
 const collectEntry = ref(null);
+const ending=ref(null);
 const filters=reactive({skill:'all',age:'all',status:'all'}),editing=ref(false),selected=ref([]),removal=ref(null);
 const filteredItems=computed(()=>filterPracticeItems(data.value?.items || [],data.value?.date || '',filters));
 const eligibleIds=computed(()=>selectablePracticeIds(filteredItems.value));
@@ -101,6 +109,7 @@ const { capture } = useAsyncScope(() => [props.childId, props.language], () => {
   serial++; controller?.abort(); loadedGeneration = null; data.value = null; readError.value = ''; actionError.value = '';
   loading.value = false; writing.value = false; modalBusy.value = false; lookupOpen.value = false; startSkill.value = '';
   collectEntry.value = null;
+  ending.value=null;
   actionNotice.value='';
   Object.assign(filters,{skill:'all',age:'all',status:'all'});editing.value=false;selected.value=[];removal.value=null;
 });
@@ -141,6 +150,7 @@ function confirmRemoval(){
   if(items.length)removal.value={generation:loadedGeneration,items:JSON.parse(JSON.stringify(items))};
 }
 async function removedMany(){removal.value=null;selected.value=[];actionError.value='';actionNotice.value='所选待练项已移除。';await load();}
+async function ended(){ending.value=null;actionError.value='';actionNotice.value='本组已提前结束，已答记录已保留。可打开提前结束记录查看未答项目的处理结果。';await load();}
 watch(()=>[filters.skill,filters.age,filters.status],()=>selected.value=[]);
 onBeforeRouteLeave(()=>internalNavigation || (!writing.value && !modalBusy.value));
 onBeforeRouteUpdate(()=>internalNavigation || (!writing.value && !modalBusy.value));
