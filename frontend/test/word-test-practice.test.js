@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { testPracticeRows, practiceSelections, validPracticeRows } from '../src/utils/wordTestPractice.js';
+import { testPracticeRows, practiceSelections, validPracticeDraftRows, validPracticeRows } from '../src/utils/wordTestPractice.js';
 test('default collection follows wrong results including prompted/unknown, and permits correct selections', () => {
   const test = { language:'en', skill:'write', items:[
     { id:'a', text:'May', result:'correct', grade:'fluent' }, { id:'b', text:'June', result:'correct', grade:'hesitant' },
@@ -11,14 +11,27 @@ test('default collection follows wrong results including prompted/unknown, and p
   rows[0].selected = true; rows[0].skills = ['recognize','write'];
   assert.deepEqual(practiceSelections(rows,'en')[0],{ item_id:'a', skills:['recognize','write'] });
   assert.equal(validPracticeRows(rows,test),true);
+  // Unselected rows with cleared skills must not block submitting other selected rows.
+  rows[1].skills = [];
+  assert.equal(validPracticeRows(rows,test),true);
+  // Selected English rows with empty skills stay restorable as mid-edit drafts but cannot submit.
+  rows[0].skills = [];
+  assert.equal(validPracticeDraftRows(rows,test),true);
+  assert.equal(validPracticeRows(rows,test),false);
 });
 test('Chinese single-character selections preserve positions, skills reasons and strict draft boundaries', () => {
-  const test = { language:'zh', skill:'recognize', items:[{ id:'a', text:'学校', result:'wrong' }] };
+  const test = { language:'zh', skill:'recognize', items:[{ id:'a', text:'学校', result:'wrong' }, { id:'b', text:'云', result:'correct' }] };
   const rows = testPracticeRows(test);
   assert.deepEqual(practiceSelections(rows,'zh'),[{ item_id:'a', character_index:null, reasons:['needs_recognize'] }]);
   rows[0].indexes = [0,1]; rows[0].reasons = ['fix_pinyin','fix_strokes'];
   assert.equal(practiceSelections(rows,'zh').length,2); assert.equal(validPracticeRows(rows,test),true);
-  for (const indexes of [[-1,0],[2],[-2],[1,1],[]]) assert.equal(validPracticeRows([{ ...rows[0], indexes }],test),false);
-  assert.equal(validPracticeRows([{ ...rows[0], reasons:[] }],test),false);
-  assert.equal(validPracticeRows([{ ...rows[0], item_id:'another' }],test),false);
+  for (const indexes of [[-1,0],[2],[-2],[1,1],[]]) assert.equal(validPracticeRows([{ ...rows[0], indexes }, rows[1]],test),false);
+  assert.equal(validPracticeDraftRows([{ ...rows[0], reasons:[] }, rows[1]],test),true);
+  assert.equal(validPracticeRows([{ ...rows[0], reasons:[] }, rows[1]],test),false);
+  // Clearing reasons on an unselected row must not block another selected row.
+  assert.equal(validPracticeRows([{ ...rows[0], selected:false, reasons:[] }, { ...rows[1], selected:true }],test),true);
+  // Reordered drafts must be rejected so UI positional rendering never mismatches row.item_id.
+  assert.equal(validPracticeDraftRows([rows[1], rows[0]],test),false);
+  assert.equal(validPracticeRows([rows[1], rows[0]],test),false);
+  assert.equal(validPracticeRows([{ ...rows[0], item_id:'another' }, rows[1]],test),false);
 });

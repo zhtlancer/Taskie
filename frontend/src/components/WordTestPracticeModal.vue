@@ -63,7 +63,7 @@ import { useAsyncScope } from '../composables/useAsyncScope';
 import { notifyWordBooks } from '../composables/useWordBooks';
 import { getDataGeneration } from '../utils/session';
 import { dictationGradeName } from '../utils/wordTestDictation';
-import { practiceReasons, testPracticeRows, practiceSelections, validPracticeRows } from '../utils/wordTestPractice';
+import { practiceReasons, testPracticeRows, practiceSelections, validPracticeDraftRows, validPracticeRows } from '../utils/wordTestPractice';
 import api from '../api/client';
 const props = defineProps({ test:{ type:Object, required:true } });
 const emit = defineEmits(['close','practice','busy']);
@@ -82,7 +82,7 @@ const { capture } = useAsyncScope(() => [props.test.id, props.test.child_id, pro
 const draft = useFormDraft({ kind:'word-test-practice', child_id:props.test.child_id, record_id:props.test.id }, {
   read: () => ({ form:{ rows:rows.value } }), hasContent: () => rows.value.some(row => row.selected),
   apply: data => {
-    if (!validPracticeRows(data.form?.rows, props.test)) throw new Error('收集草稿与本场自测不一致，请重新选择');
+    if (!validPracticeDraftRows(data.form?.rows, props.test)) throw new Error('收集草稿与本场自测不一致，请重新选择');
     rows.value = data.form.rows;
   }, invalidated: () => emit('close')
 });
