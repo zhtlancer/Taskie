@@ -25,7 +25,7 @@ function wordPracticeHistory(db,childId,query={}){
   for(const row of answers){
     const key=JSON.stringify([row.language,row.source_id,row.text,row.pinyin,row.skill]),previous=grouped.get(key),result=grade(row);
     grouped.set(key,{key,language:row.language,source_id:row.source_id,text:row.text,pinyin:row.pinyin,skill:row.skill,
-      first_result:previous?.first_result || result,latest_result:result,attempts:(previous?.attempts || 0)+1,test_id:row.test_id,answered_at:row.answered_at});
+      first_result:previous?.first_result || result,latest_result:result,attempts:(previous?.attempts || 0)+1,item_id:row.id,test_id:row.test_id,answered_at:row.answered_at});
     const activity=byTest.get(row.test_id) || {count:0,last:''};activity.count++;activity.last=row.answered_at;byTest.set(row.test_id,activity);
   }
   const records=[...grouped.values()],weak=records.filter(row=>row.latest_result!=='good').sort((a,b)=>b.answered_at.localeCompare(a.answered_at)||a.key.localeCompare(b.key));
@@ -44,6 +44,7 @@ function wordPracticeHistory(db,childId,query={}){
     summary:{practiced:records.length,attempts:answers.length,needs_practice:weak.length,improved:records.filter(row=>row.first_result!=='good' && row.latest_result==='good').length,
       groups:groups.length,completed:groups.filter(row=>row.status==='completed').length,ended:groups.filter(row=>row.status==='ended').length,in_progress:groups.filter(row=>row.status==='in_progress').length},
     groups:{page,limit,total:groups.length,items:groups.slice((page-1)*limit,page*limit)},
-    weak:{page:weakPage,limit,total:weak.length,items:weak.slice((weakPage-1)*limit,weakPage*limit)}};
+    weak:{page:weakPage,limit,total:weak.length,items:weak.slice((weakPage-1)*limit,weakPage*limit).map(row=>({...row,
+      later:require('./word-practice-history-collect').laterWordResult(db,{...row,id:row.item_id,child_id:childId})}))}};
 }
 module.exports={wordPracticeHistory};

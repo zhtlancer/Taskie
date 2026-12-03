@@ -68,7 +68,7 @@
       <p class="text-xs text-slate-500 dark:text-slate-400">已开始的题目保留快照和结果。调整待练技能可先移除该项，再在查询中选择技能加入；完成一组后，新收集的字词可另开一组。</p>
     </template>
     <WordLookupModal v-model="lookupOpen" :child-id="childId" />
-    <WordPracticeHistoryModal v-if="historyOpen" :child-id="childId" :language="language" :date="data?.date || date" @close="historyOpen = false" />
+    <WordPracticeHistoryModal v-if="historyOpen" :child-id="childId" :language="language" :date="data?.date || date" @close="historyOpen = false" @busy="modalBusy = $event" @practice="historyPractice" />
     <WordPracticeFormModal v-if="collectEntry" :key="collectEntry.id" :child-id="childId" :language="language" :entry="collectEntry" @close="closeForm" @busy="modalBusy = $event" @saved="formSaved" />
     <WordPracticeStartModal v-if="startSkill" :key="startSkill" :child-id="childId" :language="language" :skill="startSkill" :generation="loadedGeneration" @close="startSkill = ''" @busy="modalBusy = $event" @saved="started" @entry="openEntry" />
     <WordPracticeRemoveModal v-if="removal" :child-id="childId" :language="language" :generation="removal.generation" :items="removal.items" @close="removal = null" @busy="modalBusy = $event" @saved="removedMany" />
@@ -162,6 +162,11 @@ watch(()=>[filters.skill,filters.age,filters.status],()=>selected.value=[]);
 onBeforeRouteLeave(()=>internalNavigation || (!writing.value && !modalBusy.value));
 onBeforeRouteUpdate(()=>internalNavigation || (!writing.value && !modalBusy.value));
 function closeForm() { startSkill.value = ''; collectEntry.value = null; }
+async function historyPractice(language){
+  historyOpen.value=false;
+  await router.push({path:`/child/${props.childId}/word-study`,query:{language},hash:'#today-practice'});
+  await nextTick();panel.value?.focus();
+}
 function openEntry(entryId){startSkill.value='';router.push({path:`/child/${props.childId}/characters`,query:{lang:props.language,entry:entryId}});}
 function formSaved(result) { if (collectEntry.value) { closeForm(); load(); } else started(result); }
 function addSkills(item) {

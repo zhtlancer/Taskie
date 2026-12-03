@@ -78,5 +78,10 @@ function validateWordPractice(db) {
       !/^[a-f0-9]{64}$/.test(receipt.fingerprint) || !Number.isFinite(Date.parse(receipt.created_at)) ||
       (owner && owner.child_id !== receipt.child_id)) bad();
   }
+  for (const receipt of db.prepare("SELECT * FROM form_submission_receipts WHERE kind='word-practice-history-collect'").iterate()) {
+    if (receipt.record_id !== receipt.child_id || !['parent','child'].includes(receipt.actor) ||
+      !/^[a-zA-Z0-9_-]{8,100}$/.test(receipt.id) || !/^[a-f0-9]{64}$/.test(receipt.fingerprint) ||
+      !Number.isFinite(Date.parse(receipt.created_at))) bad();
+  }
 }
 module.exports = { validateWordPractice };

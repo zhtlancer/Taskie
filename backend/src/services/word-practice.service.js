@@ -16,6 +16,28 @@ class WordPracticeService {
     this.tests.child(childId,actor);
     return require('../utils/word-practice-history').wordPracticeHistory(this.db,childId,query);
   }
+  historyCollectPreview(childId, data, actor) {
+    this.tests.child(childId, actor);
+    return require('../utils/word-practice-history-collect').prepareHistoryCollection(this, childId, data.item_ids);
+  }
+  collectHistory(childId, data, actor) {
+    this.tests.child(childId, actor);
+    const { historyItemIds, prepareHistoryCollection } = require('../utils/word-practice-history-collect');
+    const ids = historyItemIds(data.item_ids);
+    if (typeof data.request_id !== 'string' || !/^[a-f0-9]{64}$/.test(data.expected_revision || '')) throw fail(400, '请先核对历史字词再收集');
+    if (data.skip_invalid !== undefined && typeof data.skip_invalid !== 'boolean') throw fail(400, '请确认异常项目的处理方式');
+    const body = { request_id:data.request_id, child_id:childId, item_ids:ids, expected_revision:data.expected_revision, skip_invalid:data.skip_invalid === true };
+    return this.db.transaction(() => formSubmission(this.db, { body, user:actor }, 'word-practice-history-collect', childId, () => {
+      const preview = prepareHistoryCollection(this, childId, ids);
+      if (preview.revision !== data.expected_revision) throw fail(409, '词条、后续结果或清单已变化，请重新检查后确认');
+      if (preview.invalid_count && !body.skip_invalid) throw fail(400, '请明确确认跳过异常词条后再收集');
+      if (!preview.capacity) throw fail(400, '待练清单容量不足，请先整理清单再重新检查');
+      if (!preview.add_count) throw fail(400, '没有可新增的加练项目，请核对已有清单或重新查询词条');
+      const results = preview.items.filter(item => item.status === 'ready').flatMap(item =>
+        this.collect(childId, item.language, item.source_id, [item.skill]).map(row => ({ ...row, text:item.text, language:item.language })));
+      return { id:childId, child_id:childId, results, replayed:false };
+    }, () => ({ id:childId, child_id:childId, results:[], replayed:true })))();
+  }
   overview(childId, language, actor) {
     this.scope(childId, language, actor);
     const date = getTodayDate();
@@ -108,11 +130,10 @@ class WordPracticeService {
       return row || null;
     }))();
   }
-  collect(childId, language, entryId, skills) {
+  collectionRow(childId, language, entryId, skill) {
     const col = language === 'zh' ? 'character_id' : 'english_word_id', today = getTodayDate();
     const utcFrom = `${shiftDate(today, -1)}T00:00:00.000Z`, utcTo = `${shiftDate(today, 2)}T00:00:00.000Z`;
-    return [...new Set(skills)].map(skill => {
-      let row = this.db.prepare(`SELECT q.id, q.test_id, q.queued_date, i.result, i.answered_at, t.status test_status, s.earned_date,
+    return this.db.prepare(`SELECT q.id, q.test_id, q.queued_date, i.result, i.answered_at, t.status test_status, s.earned_date,
         EXISTS (SELECT 1 FROM word_practice_endings e WHERE e.test_id=q.test_id) ended FROM word_practice_queue q
         LEFT JOIN word_tests t ON t.id = q.test_id LEFT JOIN word_practice_sessions s ON s.test_id = q.test_id
         LEFT JOIN word_test_items i ON i.test_id = q.test_id AND i.source_id = q.${col}
@@ -123,6 +144,11 @@ class WordPracticeService {
         ORDER BY q.created_at, q.rowid`).all(childId, entryId, skill, today, today, utcFrom, utcTo)
         .find(candidate => !candidate.ended || candidate.queued_date === today ||
           (candidate.answered_at && formatDate(new Date(candidate.answered_at)) === today));
+  }
+  collect(childId, language, entryId, skills) {
+    const today = getTodayDate();
+    return [...new Set(skills)].map(skill => {
+      let row = this.collectionRow(childId, language, entryId, skill);
       const added = !row;
       if (!row) {
         if (this.db.prepare("SELECT COUNT(*) n FROM word_practice_queue WHERE child_id = ? AND language = ? AND test_id IS NULL").get(childId, language).n >= 400) throw fail(400, '待练清单已满，请先完成或整理已有字词');

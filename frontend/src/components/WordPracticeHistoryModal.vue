@@ -1,5 +1,5 @@
 <template>
-  <UiDialog title="加练历史" wide @close="$emit('close')">
+  <UiDialog title="加练历史" wide :busy="collectBusy" @close="$emit('close')">
     <form class="space-y-3" @submit.prevent="apply">
       <fieldset :disabled="loading" class="space-y-3 min-w-0">
         <div class="practice-history-range gap-3">
@@ -31,11 +31,20 @@
         <p class="text-xs text-slate-500 dark:text-slate-400">作答按服务器家庭日期统计，含加练及其错题复测，不含日常学习和独立自测。相同来源字词的不同语言、读音和技能分开计项；重复答题计次数，首次与末次仅比较本区间结果。未答不计错，不估算学习用时。</p>
         <section class="space-y-3" aria-label="区间末次薄弱字词">
           <h3 class="font-bold">区间末次仍需练习（{{ data.weak.total }} 项）</h3>
+          <div v-if="data.weak.items.length" class="flex flex-wrap items-center gap-2">
+            <button type="button" :disabled="loading || dirty" class="ui-button-secondary" @click="selected=data.weak.items.map(item=>item.item_id)">全选本页薄弱项</button>
+            <button type="button" :disabled="loading || !selected.length" class="ui-button-secondary" @click="selected=[]">清空选择</button>
+            <button type="button" :disabled="loading || dirty || !selected.length" class="ui-button-primary" @click="collectSelected">核对并加入今日加练（{{ selected.length }} 项）</button>
+          </div>
+          <p v-if="data.weak.items.length" class="text-xs text-slate-500 dark:text-slate-400">勾选仅限本页；翻页或重新查询成功后清空选择。加入前核对当前词条及后续练习结果。</p>
           <p v-if="!data.weak.total" class="text-sm text-slate-500 dark:text-slate-400">所选区间没有末次仍薄弱的字词。</p>
           <ul class="space-y-2"><li v-for="item in data.weak.items" :key="item.key" class="rounded-xl bg-slate-50 dark:bg-slate-800 p-3 text-sm space-y-1" data-history-weak>
+            <label class="flex min-h-11 items-center gap-3"><input v-model="selected" :value="item.item_id" type="checkbox" :disabled="loading || dirty" :aria-label="`选择${item.text}的${skillName(item.language,item.skill)}加练`" class="h-5 w-5 shrink-0" />选择此项</label>
             <p><strong>{{ item.text }}</strong>{{ item.pinyin ? ` · ${item.pinyin}` : '' }} · {{ languageName(item.language) }} · {{ skillName(item.language,item.skill) }}</p>
             <p class="text-xs">区间首次：{{ resultName(item.first_result) }} → 末次：{{ resultName(item.latest_result) }} · 作答 {{ item.attempts }} 次</p>
             <p class="text-xs text-slate-500 dark:text-slate-400">区间末次答题 {{ formatTime(item.answered_at) }}，此后练习可能已改变当前掌握情况。</p>
+            <p v-if="item.later" class="text-xs text-amber-700 dark:text-amber-300">此后{{ sourceName(item.later.source) }}：{{ resultName(item.later.result) }} · {{ formatTime(item.later.answered_at) }}。{{ item.later.reading_unknown ? '该记录未保存读音，仅供参考。' : '' }}历史区间结果保留，加入前请核对。</p>
+            <button type="button" :disabled="loading || dirty" class="ui-button-secondary" :aria-label="`将${item.text}的${skillName(item.language,item.skill)}加入今日加练`" @click="collection=[item]">加入今日加练</button>
             <router-link :to="testLocation(item.test_id,item.language)" class="inline-flex min-h-11 items-center text-brand-600 dark:text-brand-300">查看该次加练 →</router-link>
           </li></ul>
           <div v-if="data.weak.total > data.weak.limit" class="flex flex-wrap items-center gap-2 text-sm">
@@ -63,17 +72,24 @@
         </section>
       </section>
     </template>
+    <WordPracticeHistoryCollectModal v-if="collection" :child-id="childId" :items="collection" :generation="generation" @close="collection=null" @busy="collectBusy=$event" @practice="goPractice" />
   </UiDialog>
 </template>
 <script setup>
-import {computed,reactive,ref,onBeforeUnmount} from 'vue';
+import {computed,reactive,ref,watch,onBeforeUnmount} from 'vue';
 import UiDialog from './UiDialog.vue';
+import WordPracticeHistoryCollectModal from './WordPracticeHistoryCollectModal.vue';
+import {getDataGeneration} from '../utils/session';
 import {useAsyncScope} from '../composables/useAsyncScope';
 import {addDays} from '../utils/schedule';
 import {validateStatsRange} from '../utils/timeStatsReport';
 import api from '../api/client';
 const props=defineProps({childId:String,language:String,date:String});
-const emit=defineEmits(['close']);
+const emit=defineEmits(['close','busy','practice']);
+const generation=getDataGeneration(),selected=ref([]),collection=ref(null),collectBusy=ref(false);
+watch(collectBusy,value=>emit('busy',value),{flush:'sync'});
+function collectSelected(){collection.value=data.value.weak.items.filter(item=>selected.value.includes(item.item_id));}
+function goPractice(language){collection.value=null;emit('practice',language);}
 const form=reactive({from:props.date ? addDays(props.date,-6) : '',to:props.date || '',language:props.language || 'all',skill:'all'});
 const data=ref(null),loading=ref(false),error=ref(''),rangeError=ref('');
 const criteria=()=>({from:form.from || undefined,to:form.to || undefined,language:form.language,skill:form.skill});
@@ -85,6 +101,7 @@ const languageName=value=>({all:'全部语言',zh:'语文字词',en:'英语单�
 const skillName=(language,skill)=>skill==='recognize'?'认读':language==='en'?'默写':language==='zh'?'书写':'书写 / 默写';
 const statusName=value=>({completed:'已完成',ended:'提前结束',in_progress:'仍在进行'})[value];
 const resultName=value=>({good:'独立完成',hinted:'需提示 / 犹豫',again:'还不熟'})[value];
+const sourceName=value=>({study:'日常学习',test:'独立自测',practice:'加练'})[value];
 const testLocation=(id,language)=>({path:`/child/${props.childId}/word-test`,query:{language,test:id}});
 const formatTime=value=>new Date(value).toLocaleString('zh-CN',{timeZone:data.value?.time_zone || 'UTC',hour12:false});
 async function load(query){
@@ -93,7 +110,7 @@ async function load(query){
   try{
     const result=await api.getWordPracticeHistory(props.childId,query,controller.signal,{silentError:true,preserveError:true});
     if(!current() || request!==serial)return;
-    data.value=result;applied={from:result.from,to:result.to,language:result.language,skill:result.skill,page:result.groups.page,weak_page:result.weak.page};
+    data.value=result;selected.value=[];applied={from:result.from,to:result.to,language:result.language,skill:result.skill,page:result.groups.page,weak_page:result.weak.page};
     if(!form.from || !form.to){form.from=result.from;form.to=result.to;}
   }catch(err){if(current() && request===serial && err?.code!=='ERR_CANCELED')error.value=err?.message || String(err);}
   finally{if(current() && request===serial)loading.value=false;}
@@ -111,7 +128,7 @@ function page(kind,step){
     [kind==='weak'?'weak_page':'page']:(kind==='weak'?data.value.weak.page:data.value.groups.page)+step});
 }
 load(applied);
-onBeforeUnmount(()=>{serial++;controller?.abort();});
+onBeforeUnmount(()=>{serial++;controller?.abort();emit('busy',false);});
 </script>
 <style scoped>
 .practice-history-range{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr));}

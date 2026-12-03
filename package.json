@@ -85,6 +85,7 @@
     "test:browser:word-practice-manage": "node scripts/smoke-word-practice-manage.cjs",
     "test:browser:word-practice-end": "node scripts/smoke-word-practice-end.cjs",
     "test:browser:word-practice-preflight": "node scripts/smoke-word-practice-preflight.cjs",
-    "test:browser:word-practice-history": "node scripts/smoke-word-practice-history.cjs"
+    "test:browser:word-practice-history": "node scripts/smoke-word-practice-history.cjs",
+    "test:browser:word-practice-history-collect": "node scripts/smoke-word-practice-history-collect.cjs"
   }
 }
