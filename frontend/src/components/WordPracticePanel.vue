@@ -22,7 +22,7 @@
         </div>
         <ul class="space-y-2">
           <li v-for="item in data.items.filter(item => item.skill === skill)" :key="item.id" class="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 dark:bg-slate-800 p-2 text-sm" :data-practice-item="item.id">
-            <span class="min-w-0">{{ item.text }} · {{ { pending:'待练', in_progress:'练习中', completed:'已确认' }[item.status] }}{{ item.result ? item.result === 'correct' ? ' · 写对 / 认对' : ' · 还需练习' : '' }}</span>
+            <span class="min-w-0">{{ item.text }} · {{ { pending:'待练', in_progress:'练习中', completed:'已确认' }[item.status] }}{{ item.result ? item.result === 'correct' ? ' · 写对 / 认对' : ' · 还需练习' : '' }}{{ item.current_text && item.current_text !== item.text ? `（原词条已改为「${item.current_text}」）` : '' }}</span>
             <div class="flex flex-wrap gap-2">
               <router-link :to="{ path:`/child/${childId}/characters`, query:{ lang:language, entry:item.character_id || item.english_word_id } }" class="ui-button-secondary" :aria-label="`查看${item.text}详情`">详情</router-link>
               <button type="button" :disabled="blocked" class="ui-button-secondary" :aria-label="`增加${item.text}的加练技能`" @click="addSkills(item)">增加技能</button>
@@ -66,9 +66,9 @@ const skillName = skill => skill === 'recognize' ? '认读' : props.language ===
 const pending = skill => data.value?.items.filter(item => item.skill === skill && item.status === 'pending') || [];
 const ongoing = skill => data.value?.sessions.find(session => session.skill === skill && session.status === 'in_progress');
 const testLocation = id => ({ path:`/child/${props.childId}/word-test`, query:{ language:props.language, test:id } });
-let serial = 0, controller;
+let serial = 0, controller, loadedGeneration = null;
 const { capture } = useAsyncScope(() => [props.childId, props.language], () => {
-  serial++; controller?.abort(); data.value = null; readError.value = ''; actionError.value = '';
+  serial++; controller?.abort(); loadedGeneration = null; data.value = null; readError.value = ''; actionError.value = '';
   loading.value = false; writing.value = false; modalBusy.value = false; lookupOpen.value = false; startSkill.value = '';
   collectEntry.value = null;
 });
@@ -79,7 +79,7 @@ async function load() {
   controller = new AbortController(); loading.value = true; readError.value = '';
   try {
     const result = await api.getWordPractice(props.childId, props.language, controller.signal, { silentError:true, preserveError:true });
-    if (current() && request === serial) data.value = result;
+    if (current() && request === serial) { loadedGeneration = getDataGeneration(); data.value = result; }
   } catch (err) { if (current() && request === serial) readError.value = err?.message || String(err); }
   finally { if (current() && request === serial) loading.value = false; }
 }
@@ -87,7 +87,7 @@ async function removeItem(item) {
   if (blocked.value) return;
   const current = capture(); writing.value = true; actionError.value = '';
   try {
-    await api.removeWordPractice(props.childId, item.id, { silentError:true, preserveError:true, headers:{ 'X-Taskie-Data-Generation':getDataGeneration() } });
+    await api.removeWordPractice(props.childId, item.id, loadedGeneration, { silentError:true, preserveError:true });
     if (current()) await load();
   } catch (err) { if (current()) actionError.value = err?.message || String(err); }
   finally { if (current()) writing.value = false; }
@@ -103,7 +103,7 @@ function formSaved(result) { if (collectEntry.value) { closeForm(); load(); } el
 function addSkills(item) {
   if (blocked.value) return;
   collectEntry.value = { id:item.character_id || item.english_word_id, categories:item.categories,
-    [props.language === 'zh' ? 'char' : 'word']:item.text };
+    [props.language === 'zh' ? 'char' : 'word']:item.current_text || item.text };
 }
 function begin(skill) {
   if (blocked.value) return;

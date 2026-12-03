@@ -14,14 +14,14 @@ class WordPracticeService {
   overview(childId, language, actor) {
     this.scope(childId, language, actor);
     const date = getTodayDate();
-    const items = this.db.prepare(`SELECT q.*, COALESCE(c.char, w.word) text, COALESCE(c.categories, w.categories) categories,
-      t.status, i.result, s.completed_at FROM word_practice_queue q
+    const items = this.db.prepare(`SELECT q.*, COALESCE(i.text, c.char, w.word) text, COALESCE(c.char, w.word) current_text,
+      COALESCE(c.categories, w.categories) categories, t.status, i.result, s.completed_at FROM word_practice_queue q
       LEFT JOIN characters c ON c.id = q.character_id LEFT JOIN english_words w ON w.id = q.english_word_id
       LEFT JOIN word_tests t ON t.id = q.test_id LEFT JOIN word_practice_sessions s ON s.test_id = q.test_id
       LEFT JOIN word_test_items i ON i.test_id = q.test_id AND i.source_id = COALESCE(q.character_id, q.english_word_id)
       WHERE q.child_id = ? AND q.language = ? AND (q.test_id IS NULL OR t.status = 'in_progress' OR s.earned_date = ?)
       ORDER BY q.created_at, q.rowid`).all(childId, language, date)
-      .map(row => ({ ...row, categories: JSON.parse(row.categories), status: row.test_id ? row.result ? 'completed' : 'in_progress' : 'pending' }));
+      .map(row => ({ ...row, categories: JSON.parse(row.categories || '[]'), status: row.test_id ? row.result ? 'completed' : 'in_progress' : 'pending' }));
     const sessions = this.db.prepare(`SELECT t.id, t.skill, t.title, t.status, t.mode, t.audio_accent, t.total_count, t.answered_count,
       s.points, s.earned_date FROM word_practice_sessions s JOIN word_tests t ON t.id = s.test_id
       WHERE t.child_id = ? AND t.language = ? AND (t.status = 'in_progress' OR s.earned_date = ?) ORDER BY t.created_at DESC, t.rowid DESC`)
@@ -83,13 +83,23 @@ class WordPracticeService {
       if (existing) return this.tests.get(existing.id, actor);
       const rows = this.db.prepare(`SELECT * FROM word_practice_queue WHERE child_id = ? AND language = ? AND skill = ? AND test_id IS NULL ORDER BY created_at, rowid LIMIT 200`).all(childId, language, skill);
       if (!rows.length) throw fail(400, '没有待练字词，请先从查询中加入');
+      const sessionBooks = new Map();
       const snapshots = rows.map(row => {
         const entry = this.entries.entry(row.character_id || row.english_word_id, language);
         if (!entry || entry.child_id !== childId) throw fail(409, '词条已变化，请重新读取清单');
-        try { return wordTestSnapshot(entry, language); }
+        const sourceBooks = [];
+        for (const book of entry.books || []) {
+          if (!sessionBooks.has(book.id)) {
+            if (sessionBooks.size >= 200) throw fail(400, '本组待练词条关联词本超过 200 本上限，请先整理待练清单或减少单组词条后再开始');
+            sessionBooks.set(book.id, { id: book.id, name: book.name });
+          }
+          const saved = sessionBooks.get(book.id);
+          if (!sourceBooks.includes(saved)) sourceBooks.push(saved);
+        }
+        try { return wordTestSnapshot(entry, language, entry.pinyin, sourceBooks); }
         catch (error) { throw fail(400, `「${entry.char || entry.word}」暂不能练习，请打开详情核对拼音、释义或发音。${error.message || ''}`); }
       });
-      const test = this.tests.insert({ child_id: childId, language, skill, mode, audio_accent: accent, books: [], scope_filter: 'all',
+      const test = this.tests.insert({ child_id: childId, language, skill, mode, audio_accent: accent, books: [...sessionBooks.values()], scope_filter: 'all',
         order_mode: 'ordered', title: `今日加练 · ${language === 'zh' ? '语文字词' : '英语单词'}${skill === 'recognize' ? '认读' : language === 'zh' ? '书写' : '默写'}`, created_by: actor.role }, snapshots);
       this.db.prepare('INSERT INTO word_practice_sessions(test_id) VALUES (?)').run(test.id);
       const link = this.db.prepare('UPDATE word_practice_queue SET test_id = ? WHERE id = ?');

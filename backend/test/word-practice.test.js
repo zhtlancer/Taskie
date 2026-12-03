@@ -13,7 +13,7 @@ async function fixture(t) {
   t.mock.timers.enable({ apis:['Date'], now:new Date(familyInstant('2026-12-03')) });
   const c = createTestApp({ dictDir:null }); await c.app.ready();
   t.after(async () => { await c.app.close(); cleanupTestApp(c); c.db.close(); });
-  const { childrenService, charactersService:chars, englishWordsService:words, wordPracticeService:practice, wordTestsService:tests, wordStudyService:study } = c.app.services;
+  const { childrenService, charactersService:chars, englishWordsService:words, wordBooksService:books, wordPracticeService:practice, wordTestsService:tests, wordStudyService:study } = c.app.services;
   const child = childrenService.createChild({ name:'收集加练' }), other = childrenService.createChild({ name:'其他孩子' });
   const zh = chars.createCharacter({ child_id:child.id, char:'学校', pinyin:'xué xiào', categories:['write'] });
   const en = words.createWord({ child_id:child.id, word:'May', definition_zh:'五月', strict_case:true, categories:['write'] });
@@ -26,7 +26,7 @@ async function fixture(t) {
   const list = (lang = 'zh') => practice.overview(child.id,lang,actor);
   const call = (method, path, body, who = actor, headers = {}) => c.app.inject({ method,url:`/api/children/${child.id}/word-practice${path}`,payload:body,
     headers:{ authorization:'Bearer '+c.app.jwt.sign({...who,epoch:c.app.sessionEpoch()}),...headers } });
-  return { ...c, child,other,chars,words,practice,tests,study,zh,en,actor,id,add,start,answer,list,call };
+  return { ...c, child,other,chars,words,books,practice,tests,study,zh,en,actor,id,add,start,answer,list,call };
 }
 test('collection is scoped, additive, exact-case, durable across days and has no learning or task side effects', async t => {
   const c = await fixture(t);
@@ -148,4 +148,73 @@ test('v49 backups upgrade empty queues, v50 missing tables and forged ownership/
     await assert.rejects(backup.restore(gzipSync(Buffer.from(JSON.stringify({...settled,database:forged.serialize().toString('base64')})))),/加练/);
   } finally { forged.close(); }
   assert.equal(c.tests.get(session.id,c.actor).practice.points,0);
+});
+
+test('starting freezes live source books (capped at 200) so marked single characters inherit still-live books into scoped plans', async t => {
+  const c = await fixture(t);
+  const bookA = c.books.create({ child_id: c.child.id, language: 'zh', name: '课本A' }, parent);
+  const bookB = c.books.create({ child_id: c.child.id, language: 'zh', name: '课本B' }, parent);
+  const bookC = c.books.create({ child_id: c.child.id, language: 'zh', name: '课本C' }, parent);
+  c.books.add(bookA.id, { character_id: c.zh.id }, parent);
+  const itemB = c.books.add(bookB.id, { character_id: c.zh.id }, parent);
+  c.study.savePlan(c.child.id, 'write', { scope_mode: 'books', book_ids: [bookA.id], days_of_week: [0, 1, 2, 3, 4, 5, 6] }, 'zh');
+  c.add('zh', c.zh, ['write']);
+  const session = c.start('zh', 'write');
+  const expectedBooks = [bookA.id, bookB.id].sort();
+  assert.deepEqual(session.book_ids, expectedBooks);
+  assert.deepEqual(session.items[0].source_books.map(book => book.id), expectedBooks);
+  // Detach B and attach C after start; only A was both in snapshot and still live on source.
+  c.books.removeItem(bookB.id, itemB.id, { expected_version: itemB.version }, parent);
+  c.books.add(bookC.id, { character_id: c.zh.id }, parent);
+  const derived = c.tests.learning.mark(session.id, session.items[0].id, { character_index: 1, reasons: ['needs_write'], request_id: c.id() }, c.actor);
+  assert.equal(derived.char, '校');
+  assert.deepEqual(derived.books.map(book => book.id), [bookA.id]);
+  assert.deepEqual(derived.skills, [{ skill: 'write', scheduled: true }]);
+  c.answer(session, session.items[0], { result: 'wrong' });
+  const retry = c.tests.retryWrong(session.id, { request_id: c.id() }, c.actor);
+  assert.deepEqual(retry.book_ids, expectedBooks);
+  assert.deepEqual(retry.items[0].source_books.map(book => book.id), expectedBooks);
+
+  const backup = c.app.backupService;
+  const archive = fs.readFileSync(backup.getPath((await backup.create('books-snapshot')).name));
+  await backup.restore(archive);
+  assert.deepEqual(c.tests.get(session.id, c.actor).book_ids, expectedBooks);
+  assert.deepEqual(c.tests.get(retry.id, c.actor).items[0].source_books.map(book => book.id), expectedBooks);
+  validateWordPractice(c.db); validateWordTests(c.db);
+
+  // Exceeding the 200-book per-session cap rejects cleanly with 400 and leaves no partial session.
+  const other = c.chars.createCharacter({ child_id: c.child.id, char: '天地', pinyin: 'tiān dì' });
+  for (let i = 0; i < 205; i++) {
+    const book = c.books.create({ child_id: c.child.id, language: 'zh', name: `册${i}` }, parent);
+    c.books.add(book.id, { character_id: other.id }, parent);
+  }
+  c.add('zh', other, ['recognize']);
+  assert.throws(() => c.start('zh', 'recognize'), error => error.status === 400 && error.message.includes('200'));
+  const pendingRecognize = c.list('zh').items.filter(item => item.skill === 'recognize');
+  assert.equal(pendingRecognize.length, 1);
+  assert.equal(pendingRecognize[0].status, 'pending');
+  assert.equal(pendingRecognize[0].character_id, other.id);
+  assert.equal(c.list('zh').sessions.filter(item => item.skill === 'recognize').length, 0);
+  assert.equal(c.db.prepare("SELECT COUNT(*) n FROM word_tests WHERE skill = 'recognize'").get().n, 0);
+  validateWordPractice(c.db); validateWordTests(c.db);
+});
+
+test('renamed entries keep frozen snapshot text on started/completed queue items and track current text for pending or added skills', async t => {
+  const c = await fixture(t);
+  c.add('en', c.en, ['recognize', 'write']);
+  const session = c.start('en', 'write');
+  c.words.updateWord(c.en.id, { word: 'June', expected_version: c.words.getWord(c.en.id).version }, parent);
+  c.answer(session, session.items[0], { typed_answer: 'May' });
+  assert.equal(c.db.prepare('SELECT COUNT(*) n FROM word_study_states WHERE english_word_id = ?').get(c.en.id).n, 0);
+  const items = c.list('en').items;
+  const completedItem = items.find(item => item.skill === 'write');
+  const pendingItem = items.find(item => item.skill === 'recognize');
+  assert.equal(completedItem.text, 'May');
+  assert.equal(completedItem.current_text, 'June');
+  assert.equal(completedItem.result, 'correct');
+  assert.equal(pendingItem.text, 'June');
+  assert.equal(pendingItem.current_text, 'June');
+  assert.throws(() => c.add('en', c.en, ['recognize'], { expected_text: 'May' }), error => error.status === 409);
+  c.add('en', c.en, ['recognize'], { expected_text: 'June' });
+  validateWordPractice(c.db); validateWordTests(c.db);
 });

@@ -209,3 +209,30 @@ test('unknown family date blocks all mutation transports, manual retries and pen
   await api.createAdhocTask('a', { date: '2026-10-21' });
   assert.equal(JSON.parse(sent.at(-1).data).date, '2026-10-21');
 });
+
+test('word practice start pins modal generation & form network message, and remove sends captured generation cleanly', async t => {
+  let lose = true;
+  const { api, sent } = await fixture(t, config => {
+    if (config.url === '/auth/data-generation') return { data_generation: 'restored-later' };
+    if (lose) throw { config };
+    return { id: 'practice-1' };
+  });
+  session.saveToken('child', token('child'), 'opened-gen');
+  const body = { skill: 'write', mode: 'self', audio_accent: 'uk', request_id: 'practice-start-1' };
+  await assert.rejects(
+    api.startWordPractice('a', 'en', body, 'opened-gen'),
+    err => err instanceof Error && err.message.includes('请在当前表单按原内容重试') && !err.message.includes('待确认请求')
+  );
+  assert.equal(sent.at(-1).headers.get('X-Taskie-Data-Generation'), 'opened-gen');
+  sessionStorage.setItem('taskie_data_generation', 'newer-gen');
+  lose = false;
+  await api.startWordPractice('a', 'en', body, 'opened-gen');
+  assert.equal(sent.at(-1).headers.get('X-Taskie-Data-Generation'), 'opened-gen');
+
+  await api.removeWordPractice('a', 'item-1', 'loaded-gen', { silentError: true, preserveError: true });
+  assert.equal(sent.at(-1).headers.get('X-Taskie-Data-Generation'), 'loaded-gen');
+
+  session.clearDataGeneration();
+  await api.removeWordPractice('a', 'item-2', null, { silentError: true, preserveError: true });
+  assert.equal(sent.at(-1).headers.get('X-Taskie-Data-Generation'), undefined);
+});

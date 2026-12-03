@@ -67,7 +67,7 @@ async function save() {
     const attempt = draft.prepare(props.entry ? { skills:[...form.skills], expected_text:props.entry.char || props.entry.word } : { skill:props.skill, mode:form.mode, audio_accent:form.audio_accent });
     const body = { ...attempt.body, request_id:attempt.request_id };
     const result = props.entry ? await api.addWordPractice(props.childId, props.language, props.entry.id, body, generation)
-      : await api.startWordPractice(props.childId, props.language, body, { silentError:true, preserveError:true, preserveNetworkError:true });
+      : await api.startWordPractice(props.childId, props.language, body, generation);
     if (!current()) return;
     draft.complete();
     window.dispatchEvent(new CustomEvent('taskie:word-practice-changed', { detail:{ childId:props.childId, language:props.language } }));
