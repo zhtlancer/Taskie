@@ -237,6 +237,9 @@ test('word practice start pins modal generation & form network message, and remo
   assert.equal(sent.at(-1).headers.get('X-Taskie-Data-Generation'),'queue-loaded-gen');
   await api.endWordPractice('test-1',{remaining_action:'return',expected_answered_count:1},'queue-loaded-gen');
   assert.equal(sent.at(-1).headers.get('X-Taskie-Data-Generation'), 'queue-loaded-gen');
+  await api.startWordPractice('a','en',{...body,expected_revision:'a'.repeat(64),allow_partial:true},'preview-loaded-gen');
+  assert.equal(sent.at(-1).headers.get('X-Taskie-Data-Generation'),'preview-loaded-gen');
+  assert.equal(JSON.parse(sent.at(-1).data).allow_partial,true);
 
   await api.removeWordPractice('a', 'item-1', 'loaded-gen', { silentError: true, preserveError: true });
   assert.equal(sent.at(-1).headers.get('X-Taskie-Data-Generation'), 'loaded-gen');

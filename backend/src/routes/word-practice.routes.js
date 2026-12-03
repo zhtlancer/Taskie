@@ -16,6 +16,10 @@ module.exports = async function wordPracticeRoutes(app, { wordPracticeService: p
     practice.remove(request.params.id, request.params.itemId, request.user)));
   app.post('/children/:id/word-practice/:language/start', generationWrite(app, request =>
     practice.start(request.params.id, request.params.language, request.body || {}, request.user)));
+  app.get('/children/:id/word-practice/:language/start-preview', async (request,reply)=>{
+    try{return practice.startPreview(request.params.id,request.params.language,request.query || {},request.user);}
+    catch(error){return reply.code(error.status || 500).send({error:error.message || '待练检查失败'});}
+  });
   app.post('/word-study/batches/:id/practice', generationWrite(app, request =>
     practice.collectStudy(request.params.id, request.body || {}, request.user)));
   app.post('/children/:id/word-practice/:language/remove-items', generationWrite(app, request =>

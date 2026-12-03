@@ -67,7 +67,8 @@
       <p class="text-xs text-slate-500 dark:text-slate-400">已开始的题目保留快照和结果。调整待练技能可先移除该项，再在查询中选择技能加入；完成一组后，新收集的字词可另开一组。</p>
     </template>
     <WordLookupModal v-model="lookupOpen" :child-id="childId" />
-    <WordPracticeFormModal v-if="startSkill || collectEntry" :key="collectEntry?.id || startSkill" :child-id="childId" :language="language" :skill="startSkill" :entry="collectEntry || undefined" @close="closeForm" @busy="modalBusy = $event" @saved="formSaved" />
+    <WordPracticeFormModal v-if="collectEntry" :key="collectEntry.id" :child-id="childId" :language="language" :entry="collectEntry" @close="closeForm" @busy="modalBusy = $event" @saved="formSaved" />
+    <WordPracticeStartModal v-if="startSkill" :key="startSkill" :child-id="childId" :language="language" :skill="startSkill" :generation="loadedGeneration" @close="startSkill = ''" @busy="modalBusy = $event" @saved="started" @entry="openEntry" />
     <WordPracticeRemoveModal v-if="removal" :child-id="childId" :language="language" :generation="removal.generation" :items="removal.items" @close="removal = null" @busy="modalBusy = $event" @saved="removedMany" />
     <WordPracticeEndModal v-if="ending" :test-id="ending.id" :child-id="childId" :language="language" :generation="ending.generation" @close="ending = null" @busy="modalBusy = $event" @saved="ended" />
   </section>
@@ -78,6 +79,7 @@ import { useRouter, useRoute, onBeforeRouteLeave, onBeforeRouteUpdate } from 'vu
 import { useAsyncScope } from '../composables/useAsyncScope';
 import WordLookupModal from './WordLookupModal.vue';
 import WordPracticeFormModal from './WordPracticeFormModal.vue';
+import WordPracticeStartModal from './WordPracticeStartModal.vue';
 import WordPracticeRemoveModal from './WordPracticeRemoveModal.vue';
 import WordPracticeResults from './WordPracticeResults.vue';
 import WordPracticeEndModal from './WordPracticeEndModal.vue';
@@ -155,6 +157,7 @@ watch(()=>[filters.skill,filters.age,filters.status],()=>selected.value=[]);
 onBeforeRouteLeave(()=>internalNavigation || (!writing.value && !modalBusy.value));
 onBeforeRouteUpdate(()=>internalNavigation || (!writing.value && !modalBusy.value));
 function closeForm() { startSkill.value = ''; collectEntry.value = null; }
+function openEntry(entryId){startSkill.value='';router.push({path:`/child/${props.childId}/characters`,query:{lang:props.language,entry:entryId}});}
 function formSaved(result) { if (collectEntry.value) { closeForm(); load(); } else started(result); }
 function addSkills(item) {
   if (blocked.value) return;

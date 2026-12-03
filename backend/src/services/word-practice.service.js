@@ -277,38 +277,76 @@ class WordPracticeService {
       return this.tests.get(testId,actor);
     }))();
   }
-  start(childId, language, data, actor) {
-    this.scope(childId, language, actor);
-    const { skill } = data, mode = data.mode || 'self', accent = data.audio_accent || 'uk';
-    if (!['recognize', 'write'].includes(skill) || !['self', 'parent_dictation'].includes(mode) || !['uk', 'us'].includes(accent) ||
-      (mode === 'parent_dictation' && (language !== 'en' || skill !== 'write'))) throw fail(400, '加练技能或方式无效');
-    return this.db.transaction(() => this.tests.submission('word-practice-start', { request_id: data.request_id, language, skill, mode, audio_accent: accent }, actor, childId, () => {
-      const existing = this.active(childId, language, skill);
-      if (existing) return this.tests.get(existing.id, actor);
-      const rows = this.db.prepare(`SELECT * FROM word_practice_queue WHERE child_id = ? AND language = ? AND skill = ? AND test_id IS NULL ORDER BY created_at, rowid LIMIT 200`).all(childId, language, skill);
-      if (!rows.length) throw fail(400, '没有待练字词，请先从查询中加入');
-      const sessionBooks = new Map();
-      const snapshots = rows.map(row => {
-        const entry = this.entries.entry(row.character_id || row.english_word_id, language);
-        if (!entry || entry.child_id !== childId) throw fail(409, '词条已变化，请重新读取清单');
-        const sourceBooks = [];
-        for (const book of entry.books || []) {
-          if (!sessionBooks.has(book.id)) {
-            if (sessionBooks.size >= 200) throw fail(400, '本组待练词条关联词本超过 200 本上限，请先整理待练清单或减少单组词条后再开始');
-            sessionBooks.set(book.id, { id: book.id, name: book.name });
-          }
-          const saved = sessionBooks.get(book.id);
-          if (!sourceBooks.includes(saved)) sourceBooks.push(saved);
+  startOptions(data) {
+    const { skill }=data,mode=data.mode || 'self',audio_accent=data.audio_accent || 'uk';
+    if (!['recognize','write'].includes(skill) || !['self','parent_dictation'].includes(mode) || !['uk','us'].includes(audio_accent))
+      throw fail(400,'加练技能或方式无效');
+    return {skill,mode,audio_accent};
+  }
+  prepareStart(childId,language,data,actor) {
+    this.scope(childId,language,actor);
+    const options=this.startOptions(data);
+    if(options.mode==='parent_dictation' && (language!=='en' || options.skill!=='write'))throw fail(400,'加练技能或方式无效');
+    const date=getTodayDate(),active_id=this.active(childId,language,options.skill)?.id || null;
+    const rows=this.db.prepare(`SELECT * FROM word_practice_queue WHERE child_id=? AND language=? AND skill=?
+      AND test_id IS NULL ORDER BY created_at,rowid`).all(childId,language,options.skill);
+    const books=new Map(),ready=[],items=[],fingerprints=[];
+    for(const row of rows){
+      const entryId=row.character_id || row.english_word_id,entry=this.entries.entry(entryId,language);
+      const item={id:row.id,entry_id:entryId,text:entry?.child_id===childId ? entry.char || entry.word : '已失效词条',status:'ready',reason:''};
+      let snapshot;
+      const sourceBooks=[...new Map((entry?.child_id===childId ? entry.books || [] : []).map(book=>[book.id,{id:book.id,name:book.name}])).values()];
+      if(!entry || entry.child_id!==childId){item.status='invalid';item.reason='词条不存在或归属已变化，请重新读取清单';}
+      else {
+        try {
+          snapshot=wordTestSnapshot(entry,language,entry.pinyin,sourceBooks);
+          if(sourceBooks.length>200){item.status='invalid';item.reason='本词条关联词本超过 200 本上限，请整理词本后重试';}
+        }catch(error){
+          if(error.status!==400)throw error;
+          item.status='invalid';item.reason=error.message || '词条内容不完整，请补全拼音或释义';
         }
-        try { return wordTestSnapshot(entry, language, entry.pinyin, sourceBooks); }
-        catch (error) { throw fail(400, `「${entry.char || entry.word}」暂不能练习，请打开详情核对拼音、释义或发音。${error.message || ''}`); }
-      });
-      const test = this.tests.insert({ child_id: childId, language, skill, mode, audio_accent: accent, books: [...sessionBooks.values()], scope_filter: 'all',
-        order_mode: 'ordered', title: `今日加练 · ${language === 'zh' ? '语文字词' : '英语单词'}${skill === 'recognize' ? '认读' : language === 'zh' ? '书写' : '默写'}`, created_by: actor.role }, snapshots);
+      }
+      if(item.status==='ready'){
+        if(ready.length>=200){item.status='later';item.reason='本组已满 200 项，暂留待练，完成本组后再练';}
+        else if(new Set([...books.keys(),...sourceBooks.map(book=>book.id)]).size>200){
+          item.status='later';item.reason='本组关联词本已达容量限制，暂留待练，可整理词本后重试';
+        }else{
+          sourceBooks.forEach(book=>books.set(book.id,book));ready.push({row,snapshot});
+        }
+      }
+      items.push(item);fingerprints.push({row,item,snapshot});
+    }
+    const revision=createHash('sha256').update(JSON.stringify({childId,language,date,...options,active_id,items:fingerprints})).digest('hex');
+    const preview={date,child_id:childId,language,...options,active_id,revision,pending_count:rows.length,
+      ready_count:ready.length,invalid_count:items.filter(item=>item.status==='invalid').length,later_count:items.filter(item=>item.status==='later').length,items};
+    return {preview,ready,books:[...books.values()]};
+  }
+  startPreview(childId,language,data,actor){return this.prepareStart(childId,language,data,actor).preview;}
+  start(childId, language, data, actor) {
+    this.scope(childId,language,actor);
+    const options=this.startOptions(data);
+    if(options.mode==='parent_dictation' && (language!=='en' || options.skill!=='write'))throw fail(400,'加练技能或方式无效');
+    const checked=data.expected_revision!==undefined || data.allow_partial!==undefined;
+    if(checked && (!/^[a-f0-9]{64}$/.test(data.expected_revision || '') || typeof data.allow_partial!=='boolean'))
+      throw fail(400,'请先检查待练内容，并明确选择是否先练有效项');
+    const body={request_id:data.request_id,language,...options,...(checked ? {expected_revision:data.expected_revision,allow_partial:data.allow_partial} : {})};
+    return this.db.transaction(()=>this.tests.submission('word-practice-start',body,actor,childId,()=>{
+      const existing=this.active(childId,language,options.skill);
+      if(existing && !checked)return this.tests.get(existing.id,actor); // Old clients can still resume an active group.
+      const plan=this.prepareStart(childId,language,options,actor);
+      if(checked && plan.preview.revision!==data.expected_revision)throw fail(409,'待练清单或词条已变化，请重新检查后再开始');
+      if(existing)return this.tests.get(existing.id,actor);
+      if(plan.preview.invalid_count && !data.allow_partial){
+        const first=plan.preview.items.find(item=>item.status==='invalid');
+        throw fail(400,`「${first.text}」暂不能练习：${first.reason}。请先处理异常项，或确认先练有效项`);
+      }
+      if(!plan.ready.length)throw fail(400,'没有可开始的有效项目，请补充内容或移除异常待练项');
+      const test=this.tests.insert({child_id:childId,language,...options,books:plan.books,scope_filter:'all',order_mode:'ordered',
+        title:`今日加练 · ${language==='zh' ? '语文字词' : '英语单词'}${options.skill==='recognize' ? '认读' : language==='zh' ? '书写' : '默写'}`,created_by:actor.role},plan.ready.map(item=>item.snapshot));
       this.db.prepare('INSERT INTO word_practice_sessions(test_id) VALUES (?)').run(test.id);
-      const link = this.db.prepare('UPDATE word_practice_queue SET test_id = ? WHERE id = ?');
-      for (const row of rows) link.run(test.id, row.id);
-      return this.tests.get(test.id, actor);
+      const link=this.db.prepare('UPDATE word_practice_queue SET test_id=? WHERE id=?');
+      for(const {row} of plan.ready)link.run(test.id,row.id);
+      return this.tests.get(test.id,actor);
     }))();
   }
   answered(testId, itemId, actor) {
