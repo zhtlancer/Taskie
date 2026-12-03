@@ -4,6 +4,7 @@
       <div><h2 class="font-black">今日加练 · {{ language === 'en' ? '英语单词' : '语文字词' }}</h2>
         <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">先收集，后集中练习；不改变今日必做和连续打卡。</p></div>
       <button type="button" :disabled="disabled || writing" class="ui-button-primary" @click="lookupOpen = true">查字 / 查词并收集</button>
+      <button type="button" :disabled="disabled || writing || modalBusy" class="ui-button-secondary" @click="historyOpen = true">查看加练历史</button>
     </header>
     <p v-if="loading" role="status" class="text-xs text-slate-500 dark:text-slate-400">{{ data ? '正在更新加练清单，暂时不能操作。' : '正在读取加练清单…' }}</p>
     <div v-if="readError" class="space-y-2"><p role="alert" class="text-sm text-rose-600 dark:text-rose-300">{{ readError }}{{ data ? ' 当前保留上次读取的数据。' : '' }}</p>
@@ -67,6 +68,7 @@
       <p class="text-xs text-slate-500 dark:text-slate-400">已开始的题目保留快照和结果。调整待练技能可先移除该项，再在查询中选择技能加入；完成一组后，新收集的字词可另开一组。</p>
     </template>
     <WordLookupModal v-model="lookupOpen" :child-id="childId" />
+    <WordPracticeHistoryModal v-if="historyOpen" :child-id="childId" :language="language" :date="data?.date || date" @close="historyOpen = false" />
     <WordPracticeFormModal v-if="collectEntry" :key="collectEntry.id" :child-id="childId" :language="language" :entry="collectEntry" @close="closeForm" @busy="modalBusy = $event" @saved="formSaved" />
     <WordPracticeStartModal v-if="startSkill" :key="startSkill" :child-id="childId" :language="language" :skill="startSkill" :generation="loadedGeneration" @close="startSkill = ''" @busy="modalBusy = $event" @saved="started" @entry="openEntry" />
     <WordPracticeRemoveModal v-if="removal" :child-id="childId" :language="language" :generation="removal.generation" :items="removal.items" @close="removal = null" @busy="modalBusy = $event" @saved="removedMany" />
@@ -80,6 +82,7 @@ import { useAsyncScope } from '../composables/useAsyncScope';
 import WordLookupModal from './WordLookupModal.vue';
 import WordPracticeFormModal from './WordPracticeFormModal.vue';
 import WordPracticeStartModal from './WordPracticeStartModal.vue';
+import WordPracticeHistoryModal from './WordPracticeHistoryModal.vue';
 import WordPracticeRemoveModal from './WordPracticeRemoveModal.vue';
 import WordPracticeResults from './WordPracticeResults.vue';
 import WordPracticeEndModal from './WordPracticeEndModal.vue';
@@ -95,6 +98,7 @@ const data = ref(null), loading = ref(false), readError = ref(''), actionError =
 const actionNotice=ref('');
 const writing = ref(false), modalBusy = ref(false), lookupOpen = ref(false), startSkill = ref('');
 const collectEntry = ref(null);
+const historyOpen=ref(false);
 const ending=ref(null);
 const filters=reactive({skill:'all',age:'all',status:'all'}),editing=ref(false),selected=ref([]),removal=ref(null);
 const filteredItems=computed(()=>filterPracticeItems(data.value?.items || [],data.value?.date || '',filters));
@@ -111,6 +115,7 @@ const { capture } = useAsyncScope(() => [props.childId, props.language], () => {
   serial++; controller?.abort(); loadedGeneration = null; data.value = null; readError.value = ''; actionError.value = '';
   loading.value = false; writing.value = false; modalBusy.value = false; lookupOpen.value = false; startSkill.value = '';
   collectEntry.value = null;
+  historyOpen.value=false;
   ending.value=null;
   actionNotice.value='';
   Object.assign(filters,{skill:'all',age:'all',status:'all'});editing.value=false;selected.value=[];removal.value=null;

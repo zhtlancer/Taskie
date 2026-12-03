@@ -1,5 +1,9 @@
 const { generationWrite } = require('../utils/data-generation');
 module.exports = async function wordPracticeRoutes(app, { wordPracticeService: practice }) {
+  app.get('/children/:id/word-practice-history', async(request,reply)=>{
+    try{return practice.history(request.params.id,request.query || {},request.user);}
+    catch(error){return reply.code(error.status || 500).send({error:error.message || '加练历史读取失败'});}
+  });
   app.get('/children/:id/word-practice-summary', async (request, reply) => {
     try {
       if (request.user.role !== 'parent') throw { status:403,message:'需要家长权限' };

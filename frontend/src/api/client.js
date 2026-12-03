@@ -205,6 +205,7 @@ export const api = {
   createWordTest: (data, options) => idempotentPost('/word-tests', data, options),
   getWordPractice: (childId, language, signal, options) => get(`/children/${childId}/word-practice`, { language }, signal, options),
   getWordPracticeSummary: (childId, signal, options) => get(`/children/${childId}/word-practice-summary`, undefined, signal, options),
+  getWordPracticeHistory: (childId, params, signal, options) => get(`/children/${childId}/word-practice-history`, params, signal, options),
   getWordPracticeStartPreview: (childId, language, params, signal, options) => get(`/children/${childId}/word-practice/${language}/start-preview`, params, signal, options),
   getWordPracticeEndPreview: (testId, signal, options) => get(`/word-tests/${testId}/practice-end-preview`, undefined, signal, options),
   endWordPractice: (testId, data, generation) => post(`/word-tests/${testId}/practice-end`, data, formOptions(generation ?? getDataGeneration())),

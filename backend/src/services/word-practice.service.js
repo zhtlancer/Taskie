@@ -12,6 +12,10 @@ class WordPracticeService {
     this.tests.child(childId, actor);
     if (!['zh', 'en'].includes(language)) throw fail(400, '请选择有效的练习语言');
   }
+  history(childId,query,actor){
+    this.tests.child(childId,actor);
+    return require('../utils/word-practice-history').wordPracticeHistory(this.db,childId,query);
+  }
   overview(childId, language, actor) {
     this.scope(childId, language, actor);
     const date = getTodayDate();
