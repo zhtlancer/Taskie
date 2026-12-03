@@ -411,6 +411,7 @@ async function onAddToBook() {
   } catch (err) {
     if (!matches()) return;
     console.error('Add to book error:', err);
+    if (err?.status === 409) entryRefresh.value++;
     toastError.value = true;
     toastMessage.value = typeof err === 'string' ? err : err.message || '加入失败，请重试';
   } finally {

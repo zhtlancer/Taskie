@@ -161,7 +161,7 @@ export const useEnglishWordStore = defineStore('englishWord', {
       try {
         const created = await api.createEnglishWord({ ...data, child_id: targetChildId, word: key }, SILENT_WRITE);
         if (generation !== this.scopeGeneration || this.currentChildId !== targetChildId || scopeFor(targetChildId) !== scope) return null;
-        this.words = [created, ...this.words.filter((w) => w.id !== created.id)];
+        this.words = [created, ...this.words.filter((w) => w.id !== created.id && w.identity_key !== created.identity_key)];
         this.syncTaxonomy();
         this.refreshAfterMutation(targetChildId);
         playStarAdded();

@@ -97,6 +97,33 @@ async function main() {
           await input.fill('校'); await panel.getByText('「校」· 手工标记：未掌握',{exact:true}).waitFor();
           releaseRead(); await bounded(done);
           assert.equal(await panel.getByText('「学校」· 手工标记：未掌握',{exact:true}).count(),0);
+
+          await panel.getByRole('button',{ name:'修改要求',exact:true }).click();
+          editor = page.getByRole('dialog',{ name:'修改学习要求',exact:true });
+          await editor.getByLabel('不会认读',{ exact:true }).check();
+          chars.setCategories(single.id, ['fix_pinyin', 'error_prone'], { role: 'parent' });
+          await editor.getByRole('button',{ name:'保存要求',exact:true }).click();
+          await editor.getByRole('alert').filter({ hasText: '词条已有新修改' }).waitFor();
+          await page.keyboard.press('Escape'); await editor.waitFor({ state: 'detached' });
+          await panel.getByRole('button',{ name:'重新读取学习状态',exact:true }).click();
+          await panel.getByText('易错字',{ exact:true }).waitFor();
+          await panel.getByRole('button',{ name:'修改要求',exact:true }).click();
+          editor = page.getByRole('dialog',{ name:'修改学习要求',exact:true });
+          await editor.getByRole('button',{ name:'恢复草稿',exact:true }).click();
+          assert.equal(await editor.getByLabel('不会认读',{ exact:true }).isChecked(), true);
+          assert.equal(await editor.getByLabel('易错字',{ exact:true }).isChecked(), true);
+          assert.equal(await editor.getByLabel('易错字',{ exact:true }).isDisabled(), true);
+          await editor.getByRole('button',{ name:'保存要求',exact:true }).click();
+          await editor.waitFor({ state: 'detached' });
+          assert.deepEqual(chars.getCharacter(single.id).categories, ['fix_pinyin', 'needs_recognize', 'error_prone']);
+
+          chars.deleteCharacter(single.id, { role: 'parent' });
+          await panel.getByRole('button',{ name:'重新读取学习状态',exact:true }).click();
+          await dialog.getByRole('button',{ name:/加入生字生词本/ }).waitFor();
+          await dialog.getByRole('button',{ name:/加入生字生词本/ }).click();
+          await panel.getByText('「校」· 手工标记：未掌握',{ exact:true }).waitFor();
+          const recreated = chars.listCharacters({ child_id: child.id }).find(row => row.char === '校');
+          assert.ok(recreated && recreated.id !== single.id);
         }
 
         await input.fill('May'); await input.press('Enter');
@@ -112,6 +139,76 @@ async function main() {
         input = dialog.getByLabel('汉字或英文',{exact:true}); await input.fill('may'); await input.press('Enter');
         await panel.getByText('「may」· 手工标记：未掌握',{exact:true}).waitFor();
         assert.equal(english.getWord(lower.id).is_mastered,false);
+
+        if (width === 820) {
+          const lowerOnlyDict = {
+            available: true, index_ready: true, query: 'May', suggestions: [],
+            exact_matches: [{ word: 'may', pos: 'modal verb', phonetic_uk: 'meɪ', senses: [{ id: 's1', definition_zh: '词典小写释义', definition_en: '' }] }],
+          };
+          const safeFulfill = async (route, options) => {
+            try { await route.fulfill(options); }
+            catch (error) { if (!/already handled|has been closed|context disposed/i.test(error.message)) throw error; }
+          };
+          // Order 1: dictionary returns lowercase-only match before saved-entry lookup resolves.
+          let dictDone, statusArrived, statusDone;
+          const dictSent = new Promise(resolve => { dictDone = resolve; });
+          const entryArrived = new Promise(resolve => { statusArrived = resolve; });
+          const entryDone = new Promise(resolve => { statusDone = resolve; });
+          const gate1 = new Promise(resolve => { releaseRead = resolve; });
+          await page.route('**/api/dictionary/lookup?word=May', async route => {
+            await safeFulfill(route, { status: 200, contentType: 'application/json', body: JSON.stringify(lowerOnlyDict) });
+            dictDone();
+          }, { times: 1 });
+          await page.route(`**/api/children/${child.id}/word-entry-learning?language=en&text=May`, async route => {
+            try {
+              await bounded(dictSent);
+              const response = await route.fetch();
+              statusArrived();
+              await gate1;
+              await safeFulfill(route, { response });
+            } finally { statusDone(); }
+          }, { times: 1 });
+          await input.fill('May'); await input.press('Enter');
+          await bounded(entryArrived);
+          await dialog.locator('span').filter({ hasText: /^may$/ }).waitFor();
+          await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+          releaseRead(); await bounded(entryDone);
+          await panel.getByText('「May」· 手工标记：未掌握', { exact: true }).waitFor();
+          await panel.locator('[data-saved-learning-content]').getByText('已保存的五月释义', { exact: true }).waitFor();
+          assert.equal(await panel.getByText('「may」· 手工标记：未掌握', { exact: true }).count(), 0);
+          assert.equal(await dialog.getByRole('button', { name: '加入单词本', exact: true }).count(), 0);
+
+          // Order 2: saved-entry lookup resolves before lowercase-only dictionary response arrives.
+          await input.fill('may'); await input.press('Enter');
+          await panel.getByText('「may」· 手工标记：未掌握', { exact: true }).waitFor();
+          let dict2Arrived, dict2Done;
+          const dictLookupArrived = new Promise(resolve => { dict2Arrived = resolve; });
+          const dictLookupDone = new Promise(resolve => { dict2Done = resolve; });
+          const gate2 = new Promise(resolve => { releaseRead = resolve; });
+          await page.route('**/api/dictionary/lookup?word=May', async route => {
+            try {
+              dict2Arrived();
+              await gate2;
+              await safeFulfill(route, { status: 200, contentType: 'application/json', body: JSON.stringify(lowerOnlyDict) });
+            } finally { dict2Done(); }
+          }, { times: 1 });
+          await input.fill('May'); await input.press('Enter');
+          await bounded(dictLookupArrived);
+          await panel.getByText('「May」· 手工标记：未掌握', { exact: true }).waitFor();
+          releaseRead(); await bounded(dictLookupDone);
+          await dialog.locator('span').filter({ hasText: /^may$/ }).waitFor();
+          await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+          await panel.getByText('「May」· 手工标记：未掌握', { exact: true }).waitFor();
+          await panel.locator('[data-saved-learning-content]').getByText('已保存的五月释义', { exact: true }).waitFor();
+          assert.equal(await panel.getByText('「may」· 手工标记：未掌握', { exact: true }).count(), 0);
+          await panel.getByRole('button', { name: '修改要求', exact: true }).click();
+          editor = page.getByRole('dialog', { name: '修改学习要求', exact: true });
+          await editor.getByLabel('易错词', { exact: true }).check();
+          await editor.getByRole('button', { name: '保存要求', exact: true }).click();
+          await editor.waitFor({ state: 'detached' });
+          assert.equal(english.getWord(upper.id).categories.includes('error_prone'), true);
+          assert.equal(english.getWord(lower.id).categories.includes('error_prone'), false);
+        }
 
         if (width === 390) {
           // Commit succeeds but the response is lost. A stale retry must not reset later study.

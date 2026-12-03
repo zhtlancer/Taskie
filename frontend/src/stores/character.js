@@ -165,12 +165,6 @@ export const useCharacterStore = defineStore('character', {
       const clean = cleanEntry(char);
       if (!clean) throw new Error('请输入有效汉字');
 
-      const scope = scopeFor(targetChildId, token);
-      if (this.currentChildId === targetChildId && this.loadedScope === scope) {
-        const existing = this.characters.find((c) => c.char === clean);
-        if (existing) return { alreadyExists: true, character: existing };
-      }
-
       const addKey = `${targetChildId}:${clean}`;
       if (this.addingKeys[addKey]) {
         throw new Error('正在保存，请勿重复提交');
@@ -191,9 +185,7 @@ export const useCharacterStore = defineStore('character', {
         }, SILENT_WRITE);
 
         if (this.scopeGeneration === startGen && this.currentChildId === targetChildId && readToken() === token) {
-          if (!this.characters.some((c) => c.id === created.id)) {
-            this.characters.unshift(created);
-          }
+          this.characters = [created, ...this.characters.filter((c) => c.id !== created.id && c.char !== created.char)];
           this.refreshAfterMutation(targetChildId);
         }
 
@@ -203,7 +195,7 @@ export const useCharacterStore = defineStore('character', {
         if (err?.status === 409 && this.scopeGeneration === startGen && this.currentChildId === targetChildId && readToken() === token) {
           await this.fetchCharacters(targetChildId);
         }
-        throw new Error(errMsg(err, '加入生字生词本失败'));
+        throw Object.assign(new Error(errMsg(err, '加入生字生词本失败')), { status: err?.status });
       } finally {
         if (this.scopeGeneration === startGen) {
           const next = { ...this.addingKeys };

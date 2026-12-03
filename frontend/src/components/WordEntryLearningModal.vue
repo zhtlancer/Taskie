@@ -57,7 +57,12 @@ const draft = useFormDraft({ kind: `word-entry-${props.entry.language}-${props.a
       [...next.categories, ...next.expected_categories].some(key => !categories.some(category => category.key === key)) ||
       !Array.isArray(next.skills) || next.skills.some(key => !skills.some(skill => skill.key === key)) ||
       typeof next.expected_text !== 'string' || (props.entry.language === 'en' && !Number.isSafeInteger(next.expected_version))) throw new Error('学习要求草稿无效，请重新选择');
-    Object.assign(form, next);
+    Object.assign(form, {
+      categories: role === 'parent'
+        ? [...next.categories]
+        : categories.map(c => c.key).filter(key => next.categories.includes(key) || props.entry.categories.includes(key)),
+      skills: [...next.skills]
+    });
   }, invalidated: () => emit('close')
 });
 async function save() {

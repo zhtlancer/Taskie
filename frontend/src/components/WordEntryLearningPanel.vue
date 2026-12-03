@@ -51,6 +51,7 @@ import WordEntryLearningModal from './WordEntryLearningModal.vue';
 import { CATEGORIES } from '../utils/wordBook';
 import { ENGLISH_CATEGORIES } from '../utils/englishWord';
 import { useAsyncScope } from '../composables/useAsyncScope';
+import { notifyWordBooks } from '../composables/useWordBooks';
 const props = defineProps({ childId: String, language: String, text: String, refresh: Number });
 const emit = defineEmits(['resolved', 'busy', 'saved']);
 const entry = ref(null), loading = ref(false), error = ref(''), action = ref(''), notice = ref('');
@@ -82,7 +83,7 @@ function saved(result) {
   const wasRelearn = action.value === 'relearn';
   entry.value = result; action.value = '';
   notice.value = wasRelearn ? '已标记需要重新学习，请查看各技能的计划安排说明。' : '学习要求已保存，复习周期不变。';
-  emit('resolved', result, true); emit('saved', result);
+  emit('resolved', result, true); emit('saved', result); notifyWordBooks(props.childId, props.language);
 }
 watch(() => [props.childId, props.language, props.text, props.refresh], load, { immediate: true });
 </script>

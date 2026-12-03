@@ -338,7 +338,14 @@ const activeMatch = computed(() => matches.value[selectedMatchIndex.value] || nu
 const dictionaryCandidates = computed(() => identityKey(form.value.word) === identityKey(activeMatch.value?.word) ? activeMatch.value?.senses || [] : []);
 const dictionaryPronunciations = computed(() => identityKey(form.value.word) === identityKey(activeMatch.value?.word) ? activeMatch.value?.pronunciations || [] : []);
 const alreadyInBook = computed(() => Boolean(existingEntry.value));
-function resolveEntry(entry, ready) { existingEntry.value = entry; entryReady.value = ready; }
+function resolveEntry(entry, ready) {
+  existingEntry.value = entry;
+  entryReady.value = ready;
+  if (ready && !entry && matches.value.length > 0 && identityKey(form.value.word) === identityKey(query.value) &&
+    identityKey(matches.value[0].word) !== identityKey(form.value.word)) {
+    applyMatchToForm(matches.value[0], true);
+  }
+}
 function syncEntry(entry) { store.acceptWordSnapshot(entry); store.refreshAfterMutation(props.childId); }
 const caseVariants = computed(() => englishCaseVariants(form.value.word, [
   ...(store.isLoadedFor(props.childId) ? store.words.map(word => word.word) : []), ...serverCaseVariants.value
@@ -454,7 +461,9 @@ async function runLookup(raw) {
     selectedMatchIndex.value = 0;
 
     if (matches.value.length > 0 && identityKey(form.value.word) === identityKey(clean)) {
-      applyMatchToForm(matches.value[0], true);
+      const exact = matches.value.find(match => identityKey(match.word) === identityKey(clean));
+      if (exact) applyMatchToForm(exact, true);
+      else if (entryReady.value && !alreadyInBook.value) applyMatchToForm(matches.value[0], true);
     }
   } catch (err) {
     if (isDictionaryAbort(err)) return;
