@@ -81,7 +81,7 @@ async function main() {
         const rewardUrl = '**/api/redemptions?*';
         await page.route(rewardUrl, fail); await reload(); await rewards.getByRole('alert').waitFor();
         assert.equal(await rewards.getByRole('button', { name: '确认兑换', exact: true }).first().isDisabled(), true);
-        assert.equal(await skipRow.getByRole('button', { name: '同意跳过', exact: true }).isEnabled(), true);
+        await skipRow.getByRole('button', { name: '同意跳过', exact: true, disabled: false }).waitFor();
         assert.equal(await state.count(), 0);
         await page.unroute(rewardUrl, fail);
         await rewards.getByRole('button', { name: '重新读取奖励兑换申请', exact: true }).click();
@@ -111,9 +111,26 @@ async function main() {
           ['completion', '**/api/homework-completion-requests', '确认完成', '重新读取超期作业全部完成申请']
         ]) {
           const group = inbox.locator(`[data-todo-group="${kind}"]`);
-          await page.route(url, fail); await reload(); await group.getByRole('alert').waitFor();
+          await page.route(url, fail);
+          if (kind === 'skip') {
+            // A refresh disables every action until all categories settle, even
+            // though the previously rendered rows remain visible meanwhile.
+            let release, arrived;
+            const gate = new Promise(resolve => { release = resolve; });
+            const ready = new Promise(resolve => { arrived = resolve; });
+            const pendingUrl = '**/api/outside-classes/pending-attendance';
+            const hold = async route => { arrived(); await gate; await route.continue(); };
+            await page.route(pendingUrl, hold);
+            try {
+              await reload(); await ready;
+              await lesson.getByRole('button', { name: '确认消课', exact: true, disabled: true }).waitFor();
+            } finally { release(); await page.unroute(pendingUrl, hold); }
+          } else await reload();
+          await group.getByRole('alert').waitFor();
           assert.equal(await group.getByRole('button', { name: action, exact: true }).isDisabled(), true);
-          assert.equal(await lesson.getByRole('button', { name: '确认消课', exact: true }).isEnabled(), true);
+          // A poll may have started since the alert rendered. Wait for the
+          // actual enabled state instead of sampling mid-refresh once.
+          await lesson.getByRole('button', { name: '确认消课', exact: true, disabled: false }).waitFor();
           assert.equal(await state.count(), 0);
           await page.unroute(url, fail); await group.getByRole('button', { name: retry, exact: true }).click();
           await group.getByRole('alert').waitFor({ state: 'detached' });
@@ -127,7 +144,7 @@ async function main() {
         await page.route(pendingUrl, fail); await reload();
         await page.getByRole('alert').filter({ hasText: '待消课记录未能读取' }).waitFor();
         assert.equal(await lesson.getByRole('button', { name: '确认消课', exact: true }).isDisabled(), true);
-        assert.equal(await skipRow.getByRole('button', { name: '同意跳过', exact: true }).isEnabled(), true);
+        await skipRow.getByRole('button', { name: '同意跳过', exact: true, disabled: false }).waitFor();
         await page.unroute(pendingUrl, fail);
         await page.getByRole('button', { name: '重新读取待消课', exact: true }).click();
         await lesson.getByRole('button', { name: '确认消课', exact: true }).click();

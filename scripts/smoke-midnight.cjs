@@ -90,6 +90,12 @@ async function main() {
   assert.equal(details.active, null);
   assert.equal(details.record.task.is_completed, false);
   console.log('PASS midnight refresh preserves draft, retains paused historical session access and saves time without points');
+  // Keep this session paused: a running timer now auto-ends after two idle hours.
+  // This scenario checks access to unfinished records across a full day away.
+  await card('每日练习').getByRole('button', { name: '学习 / 记录', exact: true }).click();
+  await modal.getByRole('button', { name: '暂停', exact: true }).click();
+  await modal.getByRole('button', { name: '继续本次', exact: true }).waitFor();
+  await modal.getByRole('button', { name: '关闭', exact: true }).click();
   now = RealDate.parse('2026-10-21T16:00:10Z');
   await page.clock.setSystemTime(new RealDate(now));
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
@@ -97,6 +103,9 @@ async function main() {
   await unfinished.getByText(/每日练习/).waitFor();
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   console.log('PASS resume refreshes the business day on a UTC phone without horizontal overflow');
+  // Cross midnight by seconds, without also simulating a full idle day.
+  now = RealDate.parse('2026-10-22T15:59:50Z');
+  await page.clock.setSystemTime(new RealDate(now));
   const race = await api('POST', `/children/${child.id}/adhoc-tasks`, { title: '午夜完成请求', subject: '其他', track_time: true, points: 9 });
   await page.reload({ waitUntil: 'domcontentloaded' });
   await card('午夜完成请求').getByRole('button', { name: '学习 / 记录', exact: true }).click();
