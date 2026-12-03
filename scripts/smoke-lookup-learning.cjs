@@ -281,6 +281,44 @@ async function main() {
         await detail.waitFor(); await bookLookup.waitFor({state:'detached'});
         assert.equal(await page.getByRole('dialog').count(),1);
         await page.keyboard.press('Escape'); await detail.waitFor({state:'detached'});
+        if (width === 1180) {
+          let staleArrived, staleDone;
+          const staleListArrived = new Promise(resolve => { staleArrived = resolve; });
+          const staleListDone = new Promise(resolve => { staleDone = resolve; });
+          const staleGate = new Promise(resolve => { releaseRead = resolve; });
+          await page.route(`**/api/english-words?child_id=${child.id}`, async route => {
+            try {
+              const response = await route.fetch();
+              staleArrived();
+              await staleGate;
+              try { await route.fulfill({ response }); }
+              catch (error) { if (!/already handled|has been closed|context disposed/i.test(error.message)) throw error; }
+            } finally { staleDone(); }
+          }, { times: 1 });
+          await page.evaluate(() => window.dispatchEvent(new Event('pageshow')));
+          await bounded(staleListArrived);
+
+          const remoteEn = english.createWord({child_id:child.id,word:'remote',definition_zh:'另一设备新加的词'});
+          await page.getByRole('button',{name:/查词 · 收录单词/}).click();
+          await bookLookup.getByPlaceholder('输入英文单词或短语，如 apple / May / look after',{exact:true}).fill('remote');
+          await bookLookup.getByPlaceholder('输入英文单词或短语，如 apple / May / look after',{exact:true}).press('Enter');
+          await bookLookup.getByRole('button',{name:'打开词条详情',exact:true}).click();
+          releaseRead(); await bounded(staleListDone);
+          const remoteDetail = page.getByRole('dialog',{name:'remote',exact:true});
+          await remoteDetail.waitFor(); await bookLookup.waitFor({state:'detached'});
+          await remoteDetail.getByText('另一设备新加的词',{exact:true}).waitFor();
+          await page.keyboard.press('Escape'); await remoteDetail.waitFor({state:'detached'});
+
+          await page.getByRole('button',{name:/查词 · 收录单词/}).click();
+          await bookLookup.getByPlaceholder('输入英文单词或短语，如 apple / May / look after',{exact:true}).fill('remote');
+          await bookLookup.getByPlaceholder('输入英文单词或短语，如 apple / May / look after',{exact:true}).press('Enter');
+          await bookLookup.getByRole('button',{name:'打开词条详情',exact:true}).waitFor();
+          english.deleteWord(remoteEn.id,{role:'parent'});
+          await bookLookup.getByRole('button',{name:'打开词条详情',exact:true}).click();
+          await bookLookup.waitFor({state:'detached'});
+          await page.getByRole('alert').filter({hasText:'该单词已被移除，请重新查询'}).waitFor();
+          assert.equal(await page.getByRole('dialog').count(),0);
+        }
 
         await page.goto(`${base}/child/${child.id}/today`,{waitUntil:'domcontentloaded'});
         await page.getByRole('button',{name:'查字 / 查词',exact:true}).click();
@@ -291,6 +329,25 @@ async function main() {
         await detail.waitFor(); await dialog.waitFor({state:'detached'});
         await page.waitForURL(url => url.pathname === `/child/${child.id}/characters` && url.searchParams.get('lang') === 'zh' && !url.searchParams.has('entry'));
         await page.keyboard.press('Escape'); await detail.waitFor({state:'detached'});
+        if (width === 1180) {
+          const remoteZh = chars.createCharacter({child_id:child.id,char:'飞',pinyin:'fēi'});
+          await page.getByRole('button',{name:/查笔画/}).click();
+          const strokeLookup = page.getByRole('dialog',{name:'实时查笔画',exact:true});
+          await strokeLookup.getByLabel('汉字或词语',{exact:true}).fill('飞');
+          await strokeLookup.getByRole('button',{name:'打开词条详情',exact:true}).click();
+          const remoteZhDetail = page.getByRole('dialog',{name:'生字笔顺与临摹',exact:true});
+          await remoteZhDetail.waitFor(); await strokeLookup.waitFor({state:'detached'});
+          await page.keyboard.press('Escape'); await remoteZhDetail.waitFor({state:'detached'});
+
+          await page.getByRole('button',{name:/查笔画/}).click();
+          await strokeLookup.getByLabel('汉字或词语',{exact:true}).fill('飞');
+          await strokeLookup.getByRole('button',{name:'打开词条详情',exact:true}).waitFor();
+          chars.deleteCharacter(remoteZh.id,{role:'parent'});
+          await strokeLookup.getByRole('button',{name:'打开词条详情',exact:true}).click();
+          await strokeLookup.waitFor({state:'detached'});
+          await page.getByRole('alert').filter({hasText:'该字词已被移除，请重新查询'}).waitFor();
+          assert.equal(await page.getByRole('dialog').count(),0);
+        }
         // A link to another child's row must never expose its detail.
         const other = childrenService.createChild({name:`其它孩子${width}`});
         const foreign = english.createWord({child_id:other.id,word:'secret',definition_zh:'不能出现的内容'});
@@ -315,6 +372,9 @@ async function main() {
           assert.equal(await card.getByRole('checkbox',{name:'未开启',exact:true}).isChecked(),false);
           assert.deepEqual(study.plans(child.id,'en'),plansBefore,'navigation never changes the saved plan');
           assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+          await page.getByRole('tab',{name:/语文字词计划/}).click();
+          await page.locator('[data-plan-skill="recognize"]').getByRole('heading',{name:'语文字词认读',exact:true}).waitFor();
+          assert.equal(await page.locator('[data-plan-skill]').first().getAttribute('data-plan-skill'),'recognize');
         } else {
           assert.equal(await panel.getByRole('button',{name:/配置.*计划/}).count(),0);
           await page.keyboard.press('Escape'); await dialog.waitFor({state:'detached'});

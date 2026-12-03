@@ -244,7 +244,8 @@ const isLoaded = computed(() => store.isLoadedFor(props.childId));
 useLinkedWordEntry({
   childId: () => props.childId, language: () => 'en', entries: () => store.words,
   ready: () => isLoaded.value, loading: () => store.loading, error: () => store.error,
-  open: openDetail, missing: () => { actionError.value = '该单词已被移除，请重新查询'; }
+  open: openDetail, missing: () => { actionError.value = '该单词已被移除，请重新查询'; },
+  refresh: loadWords
 });
 
 const filterOptions = computed(() => [

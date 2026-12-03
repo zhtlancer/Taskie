@@ -220,7 +220,8 @@ const calendar = useCalendarStore();
 
 const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
 const language = ref(props.initialLanguage === 'en' ? 'en' : 'zh');
-const focusedSkill = computed(() => ['recognize', 'write'].includes(props.focusSkill) ? props.focusSkill : '');
+const validSkill = value => (['recognize', 'write'].includes(value) ? value : '');
+const focusedSkill = ref(validSkill(props.focusSkill));
 const orderedSkills = computed(() => focusedSkill.value === 'write' ? ['write', 'recognize'] : ['recognize', 'write']);
 const skillCards = {};
 let pendingFocus = Boolean(focusedSkill.value);
@@ -309,6 +310,7 @@ function toggleUnit(skill, unit) {
 
 function switchLanguage(nextLang) {
   if (nextLang === language.value || savingSkill.value) return;
+  focusedSkill.value = ''; pendingFocus = false;
   language.value = nextLang;
   load();
 }
@@ -433,11 +435,16 @@ async function save(skill) {
 watch(() => props.childId, load, { flush: 'sync' });
 watch(() => props.initialLanguage, value => {
   const next = value === 'en' ? 'en' : 'zh';
+  focusedSkill.value = validSkill(props.focusSkill);
   pendingFocus = Boolean(focusedSkill.value);
   if (next !== language.value) { language.value = next; load(); }
   else focusRequestedSkill();
 });
-watch(() => props.focusSkill, () => { pendingFocus = Boolean(focusedSkill.value); focusRequestedSkill(); });
+watch(() => props.focusSkill, value => {
+  focusedSkill.value = validSkill(value);
+  pendingFocus = Boolean(focusedSkill.value);
+  focusRequestedSkill();
+});
 onMounted(() => {
   load();
   window.addEventListener('taskie:data-restored', load);

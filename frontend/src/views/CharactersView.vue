@@ -383,7 +383,8 @@ useLinkedWordEntry({
   childId: () => childId.value, language: () => activeBook.value === 'zh' ? 'zh' : '',
   entries: () => characterStore.characters, ready: () => isLoaded.value,
   loading: () => characterStore.loading, error: () => characterStore.error,
-  open: openDetailModal, missing: () => { actionError.value = '该字词已被移除，请重新查询'; }
+  open: openDetailModal, missing: () => { actionError.value = '该字词已被移除，请重新查询'; },
+  refresh: loadCharacters
 });
 
 const filterOptions = computed(() => [

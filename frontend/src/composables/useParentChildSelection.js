@@ -14,7 +14,7 @@ export function useParentChildSelection(children, selectedChild, selectChild) {
     changeChild: child => {
       if (child.id === selectedChild.value?.id) return;
       selectChild(child);
-      const { class: linkedClass, date: linkedDate, ...query } = route.query;
+      const { class: linkedClass, date: linkedDate, language: linkedLanguage, skill: linkedSkill, ...query } = route.query;
       router.replace({ query: { ...query, child: child.id } });
     }
   };
