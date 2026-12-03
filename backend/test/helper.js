@@ -58,6 +58,8 @@ function createTestApp({ authenticated = true, defaultParentPin = false, deviceA
     jwtSecret: 'test-jwt-secret',
     backupDir: path.join(tempUploadDir, '../backups-' + Math.random().toString(36).slice(2)),
     backupIntervalHours: 0,
+    timerAttentionIntervalMs: 0,
+    pushStateFile: path.join(tempUploadDir, '.push-state'),
     // Feature tests run as an already-authorized device; the device gate has its own tests.
     deviceAuth,
     authorizedTokensFile: path.join(tempUploadDir, '../authorized-tokens-' + Math.random().toString(36).slice(2)),

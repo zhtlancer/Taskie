@@ -178,6 +178,18 @@ globalThis.window = {
 
 // Import module after global mocks
 const soundModule = await import('../src/utils/sound.js');
+test('timer alarms await interrupted audio recovery, survive incidental mute and reject stale playback or failed resume',async()=>{
+  const context=soundModule.getAudioContext(),original=context.resume;
+  soundModule.setMuted(true);context.state='interrupted';
+  let finish;context.resume=()=>new Promise(resolve=>{finish=()=>{context.state='running';resolve();};});
+  const before=context.createdOscillators.length;
+  const pending=soundModule.playRestEnd({soft:true});assert.equal(context.createdOscillators.length,before);
+  finish();assert.equal(await pending,true);assert.equal(context.createdOscillators.length,before+6);
+  assert.equal(await soundModule.playRestEnd({current:()=>false}),false);
+  context.state='interrupted';context.resume=async()=>{throw new Error('blocked');};
+  assert.equal(await soundModule.playRestEnd(),false);
+  context.state='running';context.resume=original;soundModule.setMuted(false);
+});
 const {
   SOUND_STORAGE_KEY,
   isMuted,

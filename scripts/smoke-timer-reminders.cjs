@@ -1,0 +1,87 @@
+// Build first. Browser API grants are simulated; app/API/database interactions are real.
+const assert=require('node:assert/strict'),path=require('node:path');
+const {createTestApp,cleanupTestApp}=require('../backend/test/helper');
+const {launchBrowser,smokePort}=require('./browser-env.cjs');
+const webpush=require('../backend/node_modules/web-push');
+async function main(){
+  const sent=[],c=createTestApp({dictDir:null,clientDistDir:path.resolve(__dirname,'../frontend/dist'),pushSend:async(...args)=>sent.push(args)});
+  let browser;const errors=[];
+  try{
+    await c.app.ready();const base=await c.app.listen({host:'127.0.0.1',port:smokePort()});browser=await launchBrowser();
+    for(const [width,theme]of [[390,'light'],[820,'dark'],[1180,'light'],[320,'dark']]){
+      const {childrenService,tasksService,timersService,taskStudyService,timerAttentionService:attention}=c.app.services;
+      const child=childrenService.createChild({name:`提醒${width}`}),task=tasksService.createAdhocTask(child.id,{title:'提醒作业',subject:'数学',track_time:true});taskStudyService.start(task.id);
+      const token=c.app.jwt.sign({role:'child',child_id:child.id,epoch:c.app.sessionEpoch()});
+      const subscription={endpoint:`https://web.push.apple.com/browser-${width}`,keys:{p256dh:webpush.generateVAPIDKeys().publicKey,auth:Buffer.alloc(16,3).toString('base64url')}};
+      const context=await browser.newContext({viewport:{width,height:width<500?844:1024},hasTouch:true,colorScheme:theme,serviceWorkers:'block'});
+      try{
+        await context.addInitScript(({token,theme,subscription})=>{
+          sessionStorage.setItem('taskie_child_token',token);localStorage.setItem('taskie_theme',theme);localStorage.setItem('app_sound_muted','true');
+          window.__wakeLocks=[];Object.defineProperty(navigator,'wakeLock',{value:{request:async()=>{
+            const lock=new EventTarget();lock.released=false;lock.release=async()=>{lock.released=true;lock.dispatchEvent(new Event('release'));};window.__wakeLocks.push(lock);return lock;
+          }}});
+          window.__audioBlocked=false;window.__notes=0;
+          const param={setValueAtTime(){},linearRampToValueAtTime(){},exponentialRampToValueAtTime(){}};
+          class Audio{
+            constructor(){this.state='running';this.currentTime=0;this.destination={};window.__audio=this;}
+            async resume(){if(window.__audioBlocked)throw new Error('test interrupted');this.state='running';}
+            createOscillator(){return {frequency:param,connect(){},start(){window.__notes++;},stop(){}};}
+            createGain(){return {gain:param,connect(){}};}
+          }
+          window.AudioContext=Audio;
+          const sub={...subscription,toJSON(){return subscription;}};
+          const reg={pushManager:{subscribe:async()=>{window.__subGesture=navigator.userActivation.isActive;return sub;},getSubscription:async()=>sub}};
+          navigator.serviceWorker.register=async()=>reg;navigator.serviceWorker.getRegistration=async()=>reg;
+          Object.defineProperty(navigator.serviceWorker,'ready',{value:Promise.resolve(reg)});
+        },{token,theme,subscription});
+        const page=await context.newPage();page.setDefaultTimeout(15000);page.on('pageerror',e=>errors.push(e.message));
+        await page.route('**/*',route=>new URL(route.request().url()).origin===base?route.continue():route.abort());
+        await page.clock.install();await page.goto(`${base}/child/${child.id}/homework`,{waitUntil:'domcontentloaded'});
+        if(width<1024)await page.getByRole('button',{name:'更多学习功能',exact:true}).click();
+        await page.getByRole('button',{name:'计时提醒设置',exact:true}).click();
+        const settings=page.getByRole('dialog',{name:'计时提醒设置',exact:true});
+        await settings.getByRole('button',{name:'开启本设备系统通知',exact:true}).click();
+        await settings.getByText(/系统通知已开启/).waitFor();assert.equal(await page.evaluate(()=>window.__subGesture),true);
+        assert.equal(c.app.pushService.state.subscriptions.filter(row=>row.child_id===child.id).length,1);
+        await settings.getByRole('button',{name:'试听轻声提醒',exact:true}).click();await settings.getByText(/轻声提醒已播放/).waitFor();
+        assert.ok(await page.evaluate(()=>window.__notes>=6));
+        const fit=await settings.evaluate(el=>({w:el.clientWidth,s:el.scrollWidth,buttons:[...el.querySelectorAll('button')].map(e=>e.getBoundingClientRect().height)}));assert.ok(fit.s<=fit.w+1);assert.ok(fit.buttons.every(h=>h>=44));
+        await settings.screenshot({path:`/tmp/taskie-timer-settings-${width}-${theme}.png`});
+        await settings.getByRole('button',{name:'关闭本设备对此孩子的通知',exact:true}).click();await settings.getByText(/系统通知已关闭/).waitFor();
+        assert.equal(c.app.pushService.state.subscriptions.filter(row=>row.child_id===child.id).length,0);
+        await settings.getByRole('button',{name:'开启本设备系统通知',exact:true}).click();await settings.getByText(/系统通知已开启/).waitFor();await page.keyboard.press('Escape');
+        // A real server deadline triggers a push and the same foreground UI event.
+        c.db.prepare('UPDATE timer_attention SET next_reminder_at=? WHERE child_id=?').run(Date.now()-1,child.id);
+        const event=attention.due().find(e=>e.child_id===child.id && e.type==='timer-reminder');assert.ok(event);await c.app.pushService.notify(event);assert.equal(JSON.parse(sent.at(-1)[1]).type,'timer-reminder');
+        await page.evaluate(event=>navigator.serviceWorker.dispatchEvent(new MessageEvent('message',{data:{type:'taskie-timer-event',event:event.type,child_id:event.child_id,at:event.at}})),event);
+        await page.getByText('已计时 30 分钟，请确认仍在学习，或暂停休息一下。',{exact:true}).waitFor();
+        await page.getByRole('button',{name:'知道了',exact:true}).click();
+        const running=page.getByRole('region',{name:'正在计时',exact:true});
+        await running.getByRole('button',{name:'休息一下',exact:true}).click();
+        const picker=page.getByRole('dialog',{name:'☕ 休息一下',exact:true});await picker.getByRole('button',{name:'试听提醒音',exact:true}).click();await picker.getByText(/试听已播放/).waitFor();
+        await picker.getByRole('button',{name:'5 分钟',exact:true}).click();
+        const rest=page.getByRole('dialog',{name:'☕ 休息中',exact:true});await rest.getByText('正在保持屏幕常亮',{exact:true}).waitFor();
+        await rest.getByRole('button',{name:'收起',exact:true}).click();assert.equal(await page.evaluate(()=>window.__wakeLocks.at(-1).released),false,'minimizing keeps the active rest awake');
+        await page.evaluate(()=>{window.__audioBlocked=true;window.__audio.state='interrupted';});
+        await page.clock.runFor(5*60000+2000);
+        const ended=page.getByRole('dialog',{name:'⏰ 休息结束',exact:true});await ended.getByText('提醒音未能启动，请点“重播提醒音”解锁声音。',{exact:true}).waitFor();
+        assert.equal(await page.evaluate(()=>window.__wakeLocks.every(lock=>lock.released)),true,'expiry releases wake lock');
+        await page.evaluate(()=>window.__audioBlocked=false);await ended.getByRole('button',{name:'重播提醒音',exact:true}).click();await ended.getByText(/已播放提醒/).waitFor();
+        await ended.getByRole('button',{name:'知道了',exact:true}).click();
+        // Start a separate session then simulate the persisted server inactivity deadline.
+        taskStudyService.start(task.id);const session=c.db.prepare('SELECT * FROM homework_sessions WHERE task_id=? AND ended_at IS NULL').get(task.id);
+        c.db.prepare('UPDATE homework_sessions SET timer_started_at=?,started_at=? WHERE id=?').run(new Date(Date.now()-7200000).toISOString(),new Date(Date.now()-7200000).toISOString(),session.id);
+        attention.sync(child.id);c.db.prepare('UPDATE timer_attention SET last_activity_at=? WHERE child_id=?').run(Date.now()-7200000,child.id);
+        const before=c.db.prepare('SELECT COUNT(*) n FROM point_logs WHERE child_id=?').get(child.id).n;
+        await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+        await page.getByText('连续两小时无操作，本次作业计时已自动结束，用时已保存；任务仍待完成。',{exact:true}).waitFor();
+        assert.equal(timersService.running(child.id),null);assert.equal(taskStudyService.details(task.id).sessions.length,1);
+        assert.equal(c.db.prepare('SELECT is_completed FROM daily_tasks WHERE id=?').get(task.id).is_completed,0);
+        assert.equal(c.db.prepare('SELECT COUNT(*) n FROM point_logs WHERE child_id=?').get(child.id).n,before);
+        console.log(`PASS timer reminders ${width} ${theme}: gesture subscription, revoke, light audio, wake lifecycle, interrupted retry, thirty-minute push and idle save without completion`);
+      }finally{await context.close();}
+    }
+    assert.deepEqual(errors,[]);
+  }finally{if(browser)await browser.close();await c.app.close();cleanupTestApp(c);c.db.close();}
+}
+main().catch(error=>{console.error(error);process.exitCode=1;});

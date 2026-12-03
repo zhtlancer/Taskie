@@ -76,7 +76,7 @@ export function getAudioContext() {
   if (typeof window === 'undefined') return null;
   const AudioContextClass = window.AudioContext || window.webkitAudioContext;
   if (!AudioContextClass) return null;
-  if (!audioCtx) {
+  if (!audioCtx || audioCtx.state === 'closed') {
     audioCtx = new AudioContextClass();
   }
   return audioCtx;
@@ -84,7 +84,7 @@ export function getAudioContext() {
 
 export function resumeAudioContext() {
   const ctx = getAudioContext();
-  if (ctx && ctx.state === 'suspended') {
+  if (ctx && ['suspended', 'interrupted'].includes(ctx.state)) {
     ctx.resume().catch(() => {});
   }
   return ctx;
@@ -97,11 +97,11 @@ export function initAudioUnlock() {
   if (typeof window === 'undefined' || isUnlocked) return;
 
   const unlock = () => {
-    resumeAudioContext();
-    isUnlocked = true;
-    ['touchstart', 'touchend', 'click', 'keydown'].forEach((evt) => {
-      window.removeEventListener(evt, unlock, { capture: true });
-    });
+    const ctx = resumeAudioContext();
+    if (ctx?.state === 'running') {
+      isUnlocked = true;
+      ['touchstart', 'touchend', 'click', 'keydown'].forEach(evt => window.removeEventListener(evt, unlock, { capture:true }));
+    }
   };
 
   ['touchstart', 'touchend', 'click', 'keydown'].forEach((evt) => {
@@ -244,9 +244,24 @@ export function playAllDone() {
  * 休息结束提示音
  * 柔和的三声上行钟音 G5 → C6 → E6，重复两遍，叫孩子回来继续学习
  */
-export function playRestEnd() {
-  const ctx = preparePlay();
-  if (!ctx) return;
+export async function prepareReminderAudio() {
+  try {
+    const ctx = getAudioContext();
+    if (!ctx) return null;
+    if (ctx.state !== 'running') {
+      let timeout;
+      try { await Promise.race([ctx.resume(), new Promise(resolve => { timeout = setTimeout(resolve, 1500); })]); }
+      finally { clearTimeout(timeout); }
+    }
+    return ctx.state === 'running' ? ctx : null;
+  } catch { return null; }
+}
+
+// Timer alerts have their own explicit switch; muting incidental UI effects
+// must not silently suppress an alarm the child chose to enable.
+export async function playRestEnd({ soft=false, current=()=>true } = {}) {
+  const ctx = await prepareReminderAudio();
+  if (!ctx || !current()) return false;
 
   const now = ctx.currentTime;
   [0, 1.1].forEach(offset => {
@@ -257,7 +272,7 @@ export function playRestEnd() {
       osc.type = 'sine';
       osc.frequency.setValueAtTime(freq, start);
       gain.gain.setValueAtTime(0, start);
-      gain.gain.linearRampToValueAtTime(0.24, start + 0.015);
+      gain.gain.linearRampToValueAtTime(soft ? 0.08 : 0.24, start + 0.015);
       gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.6);
       osc.connect(gain);
       gain.connect(ctx.destination);
@@ -265,6 +280,7 @@ export function playRestEnd() {
       osc.stop(start + 0.62);
     });
   });
+  return true;
 }
 
 /**

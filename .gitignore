@@ -23,6 +23,8 @@ data/
 dictionaries/
 backend/dict-cache/
 backend/backups/
+**/authorized_tokens.push
+**/authorized_tokens.push.tmp
 
 # Uploaded mistake photos
 backend/uploads/*

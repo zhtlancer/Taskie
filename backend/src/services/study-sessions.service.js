@@ -101,6 +101,7 @@ class StudySessionsService {
       if (active) this.db.prepare('UPDATE homework_sessions SET timer_started_at = ? WHERE id = ?').run(new Date(now).toISOString(), active.id);
       else this.db.prepare(`INSERT INTO homework_sessions(id, task_id, child_id, started_at, timer_started_at) VALUES (?, ?, ?, ?, ?)`)
         .run(generateId(), task.id, task.child_id, new Date(now).toISOString(), new Date(now).toISOString());
+      this.timers.attention?.sync(task.child_id, now);
     })();
     return this.details(recordId);
   }

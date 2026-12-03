@@ -7,6 +7,7 @@
     </nav>
     <div class="mt-auto space-y-4 border-t border-slate-100 dark:border-slate-700 pt-4">
       <ThemeSelect />
+      <button type="button" class="ui-button-secondary w-full" @click="remindersOpen=true">计时提醒设置</button>
       <router-link to="/" class="block min-h-[44px] px-3 py-3 text-sm text-slate-500 dark:text-slate-400" @click="childStore.switchAccount()">切换小朋友</router-link>
     </div>
   </aside>
@@ -20,6 +21,7 @@
   </nav>
   <RunningTimer variant="bar" :child-id="childId" :now="now" />
   <RestCountdown :child-id="childId" :now="now" />
+  <TimerAttention :child-id="childId" :open="remindersOpen" @close="remindersOpen=false" />
   <!-- Room at the end of the page, so the bar above the tab bar never covers the last content. -->
   <div v-if="timerStore.childId === childId && timerStore.timer" class="lg:hidden h-14 shrink-0" aria-hidden="true"></div>
   <UiDialog v-if="moreOpen" title="更多学习功能" @close="moreOpen = false">
@@ -27,6 +29,7 @@
       <router-link v-for="tab in secondaryTabs" :key="tab.path" :to="link(tab.path)" class="min-h-[56px] rounded-xl bg-slate-50 dark:bg-slate-800 p-3 text-sm font-bold text-slate-700 dark:text-slate-200" @click="moreOpen = false">{{ tab.icon }} {{ tab.label }}</router-link>
     </nav>
     <ThemeSelect />
+    <button type="button" class="ui-button-secondary w-full mt-3" @click="moreOpen=false;remindersOpen=true">计时提醒设置</button>
     <router-link to="/" class="block mt-4 min-h-[44px] rounded-xl py-3 text-center text-sm text-slate-500 dark:text-slate-400" @click="moreOpen = false; childStore.switchAccount()">切换小朋友</router-link>
   </UiDialog>
 </template>
@@ -38,11 +41,13 @@ import ThemeSelect from './ThemeSelect.vue';
 import UiDialog from './UiDialog.vue';
 import RunningTimer from './RunningTimer.vue';
 import RestCountdown from './RestCountdown.vue';
+import TimerAttention from './TimerAttention.vue';
 import { useRunningTimerStore } from '../stores/runningTimer.js';
 import { useChildStore } from '../stores/child';
 const childStore = useChildStore();
 const props = defineProps({ childId: { type: String, required: true } });
 const route = useRoute(), moreOpen = ref(false);
+const remindersOpen=ref(false);
 const primaryTabs = [{path:'today',icon:'📋',label:'今日'}, {path:'homework',icon:'📒',label:'作业'}, {path:'word-study',icon:'📚',label:'学习'}, {path:'rewards',icon:'🏆',label:'积分'}];
 const secondaryTabs = [{path:'characters',icon:'📖',label:'字词本'}, {path:'mistakes',icon:'📝',label:'错题本'}, {path:'schedule',icon:'📅',label:'课表'}, {path:'history',icon:'📊',label:'历史'}];
 const allTabs = [...primaryTabs, ...secondaryTabs];

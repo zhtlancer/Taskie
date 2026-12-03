@@ -123,6 +123,9 @@ function buildApp(opts = {}) {
   tasksService.taskStudyService = taskStudyService;
   timersService.taskStudyService = taskStudyService;
   timersService.homeworkStudyService = homeworkStudyService;
+  const {TimerAttentionService}=require('./services/timer-attention.service');
+  const timerAttentionService=new TimerAttentionService(db,timersService);
+  timersService.attention=timerAttentionService;
   homeworkService.studyService = homeworkStudyService;
 
   // Decorate fastify with services and db for easy access
@@ -153,7 +156,8 @@ function buildApp(opts = {}) {
     homeworkService,
     recurringHomeworkService,
     homeworkStudyService,
-    taskStudyService
+    taskStudyService,
+    timerAttentionService
   });
 
   console.log('  4/4 正在挂载路由与静态资源中间件...');
@@ -220,6 +224,73 @@ function buildApp(opts = {}) {
   const intervalHours = opts.backupIntervalHours ?? config.backupIntervalHours;
   const backupService = new BackupService(db, uploadDirectory, opts.backupDir || config.backupDir, opts.backupRetention ?? config.backupRetention);
   fastify.decorate('backupService', backupService);
+  const {PushService}=require('./services/push.service');
+  const {readDeviceCookie,hashToken}=require('./device-auth');
+  const pushService=new PushService({db,registry:deviceRegistry,deviceAuth:opts.deviceAuth ?? config.deviceAuth,
+    file:opts.pushStateFile || `${opts.authorizedTokensFile || config.authorizedTokensFile}.push`,send:opts.pushSend});
+  fastify.decorate('pushService',pushService);
+  const pushHash=request=>hashToken(readDeviceCookie(request) || 'device-auth-disabled');
+  const reminderChild=request=>{
+    fastify.requireChildAccess(request,request.params.id);
+    if(!db.prepare('SELECT 1 FROM children WHERE id=?').get(request.params.id))throw Object.assign(new Error('孩子不存在'),{statusCode:404});
+  };
+  const write=require('./utils/data-generation').generationWrite;
+  fastify.get('/api/children/:id/timer-attention',async request=>{
+    reminderChild(request);
+    return backupService.exclusive(()=>timerAttentionService.status(request.params.id));
+  });
+  fastify.post('/api/children/:id/timer-activity',write(fastify,request=>{
+    reminderChild(request);
+    timerAttentionService.touch(request.params.id);return timerAttentionService.status(request.params.id);
+  }));
+  fastify.get('/api/children/:id/push-key',async request=>{reminderChild(request);return {public_key:pushService.key(),delivery_error:pushService.lastError || ''};});
+  fastify.post('/api/children/:id/push-subscription',write(fastify,request=>{
+    reminderChild(request);
+    return pushService.subscribe(request.params.id,request.body?.subscription,request.user,pushHash(request));
+  }));
+  fastify.delete('/api/children/:id/push-subscription',write(fastify,request=>{
+    reminderChild(request);
+    return pushService.unsubscribe(request.params.id,request.body?.endpoint,pushHash(request));
+  }));
+  let attentionTimer,attentionJob;
+  const pollAttention=()=>{
+    if(attentionJob)return attentionJob;
+    attentionJob=(async()=>{
+    try{
+      const events=await backupService.exclusive(()=>timerAttentionService.due());
+      for(const event of events)await pushService.notify(event);
+    }catch{fastify.log.warn('计时提醒检查失败，将在下一轮重试');}
+    finally{attentionJob=null;}
+    })();
+    return attentionJob;
+  };
+  fastify.addHook('onReady',async()=>{
+    if((opts.timerAttentionIntervalMs ?? 30000)>0){attentionTimer=setInterval(pollAttention,opts.timerAttentionIntervalMs || 30000);attentionTimer.unref();}
+  });
+  // Expire stale timers before a real operation can bank hours beyond its deadline.
+  // Passive polling never refreshes last_activity_at.
+  fastify.addHook('preHandler',async request=>{
+    if(!request.user || !request.routeOptions.url.startsWith('/api/'))return;
+    let childId=request.routeOptions.url.startsWith('/api/children/:id/')?request.params.id:null;
+    for(const [prefix,table]of [['/api/daily-tasks/','daily_tasks'],['/api/homework/','homework_records']])
+      if(request.routeOptions.url.startsWith(prefix))childId=db.prepare(`SELECT child_id FROM ${table} WHERE id=?`).get(request.params.id)?.child_id;
+    if(!childId)return;
+    fastify.requireChildAccess(request,childId);
+    request.timerAttentionChild=childId;
+    await backupService.exclusive(()=>{
+      fastify.requireCurrentSession(request);
+      timerAttentionService.expire(childId);
+    });
+  });
+  fastify.addHook('onResponse',async(request,reply)=>{
+    if(!request.timerAttentionChild || reply.statusCode>=400 || ['GET','HEAD','OPTIONS'].includes(request.method) || request.routeOptions.url.includes('push-subscription'))return;
+    await backupService.exclusive(()=>{
+      try{fastify.requireCurrentSession(request);}catch{return;}
+      const generation=request.headers['x-taskie-data-generation'];
+      if(generation!==undefined && generation!==require('./utils/data-generation').dataGeneration(db))return;
+      timerAttentionService.touch(request.timerAttentionChild);
+    });
+  });
   fastify.register(backupRoutes, { prefix: '/api/backups', backupService, authService, intervalHours });
   let backupTimer;
   fastify.addHook('onReady', async () => {
@@ -239,6 +310,8 @@ function buildApp(opts = {}) {
   });
   fastify.addHook('onClose', async () => {
     clearInterval(backupTimer);
+    clearInterval(attentionTimer);
+    await attentionJob;
     await backupService.operation;
     await Promise.allSettled(backupService.manifestReads.values());
   });

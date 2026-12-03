@@ -114,7 +114,7 @@ let globalDb = null;
 
 // The newest database version this code knows. A rollback must not run an older image on a data
 // directory that a newer one already upgraded: refuse to start instead of misreading it.
-const SCHEMA_VERSION = 51;
+const SCHEMA_VERSION = 52;
 
 function initDb(db) {
   const found = db.pragma('user_version', { simple: true });
@@ -867,6 +867,9 @@ function initDb(db) {
   if (db.pragma('user_version', { simple: true }) < 50) db.pragma('user_version = 50');
   // v51: partial practice endings and the provenance of returned retake items.
   if (db.pragma('user_version', { simple: true }) < 51) db.pragma('user_version = 51');
+  // v52: persistent user-activity and reminder deadlines for running homework.
+  if (db.pragma('user_version', { simple:true }) < 52) db.pragma('user_version = 52');
+  require('./timer-attention-constraints').validateTimerAttention(db);
   require('./word-practice-constraints').validateWordPractice(db);
   require('./homework-content').validateHomeworkContent(db);
   require('./task-failure-constraints').validateTaskFailures(db);

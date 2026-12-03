@@ -46,6 +46,7 @@ class TimersService {
 
   // Folds the running part of every timer of the child into its elapsed time.
   pauseRunning(childId, now) {
+    this.attention?.expire(childId, now);
     this.homeworkStudyService?.pauseChild(childId, now);
     for (const table of ['daily_tasks', 'period_tasks']) {
       const pause = this.db.prepare(`UPDATE ${table} SET timer_elapsed_seconds = ?, timer_started_at = NULL WHERE id = ?`);
@@ -201,6 +202,7 @@ class TimersService {
         this.db.prepare(`UPDATE ${spec.table} SET timer_elapsed_seconds = 0, timer_started_at = NULL WHERE id = ?`).run(row.id);
       }
     })();
+    this.attention?.sync(row.child_id);
     return spec.describe(row);
   }
 }

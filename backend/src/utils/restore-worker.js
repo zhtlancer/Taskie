@@ -38,6 +38,11 @@ function prepare({ archive, saved, staging, maxSize, currentSchemaVersion }) {
     const tables = candidate.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map(r => r.name);
     const schemaVersion = candidate.pragma('user_version', { simple: true });
     if (!REQUIRED_TABLES.every(t => tables.includes(t)) || schemaVersion > currentSchemaVersion) throw fail('备份版本不兼容');
+    if(schemaVersion>=52){
+      if(!tables.includes('timer_attention'))throw fail('备份缺少计时提醒数据，无法恢复');
+      try{require('../db/timer-attention-constraints').validateTimerAttention(candidate);}
+      catch{throw fail('备份计时提醒数据或约束无效，无法恢复');}
+    }
     if (schemaVersion >= 2 && (!tables.includes('template_children') ||
       !candidate.pragma('table_info(task_templates)').some(column => column.name === 'assign_all'))) {
       throw fail('备份缺少任务分配数据，无法恢复');

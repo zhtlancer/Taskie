@@ -94,7 +94,7 @@ test('current endings survive backup restore; genuine v50 upgrades; missing tabl
   await assert.rejects(backup.restore(mutate(db=>db.prepare("UPDATE word_practice_endings SET remaining_action='discard'").run())),/加练/);
   assert.equal(c.tests.get(session.id,c.actor).status,'ended');
   const old=mutate(db=>{db.exec("DELETE FROM word_practice_returns; DELETE FROM word_practice_endings; DELETE FROM form_submission_receipts WHERE kind='word-practice-end'; DROP TABLE word_practice_returns; DROP TABLE word_practice_endings");db.pragma('user_version=50');});
-  await backup.restore(old);assert.equal(c.db.pragma('user_version',{simple:true}),51);assert.equal(c.tests.get(session.id,c.actor).status,'in_progress');c.valid();
+  await backup.restore(old);assert.equal(c.db.pragma('user_version',{simple:true}),require('../src/db').SCHEMA_VERSION);assert.equal(c.tests.get(session.id,c.actor).status,'in_progress');c.valid();
 });
 test('endPreview compares normalized Chinese readings and same-day dedup respects actual answer date on ended carry-over items',async t=>{
   const c=await fixture(t);

@@ -899,6 +899,18 @@ CREATE TABLE IF NOT EXISTS word_test_items (
 CREATE INDEX IF NOT EXISTS idx_word_test_items_result ON word_test_items(test_id, result, position);
 CREATE INDEX IF NOT EXISTS idx_word_test_items_character ON word_test_items(character_id);
 CREATE INDEX IF NOT EXISTS idx_word_test_items_english ON word_test_items(english_word_id);
+
+-- Persistent attention deadlines survive closing the page and server restarts.
+CREATE TABLE IF NOT EXISTS timer_attention (
+  child_id TEXT PRIMARY KEY NOT NULL REFERENCES children(id) ON DELETE CASCADE,
+  timer_key TEXT CHECK(timer_key IS NULL OR json_valid(timer_key)),
+  last_activity_at INTEGER NOT NULL CHECK(typeof(last_activity_at)='integer' AND last_activity_at>=0),
+  next_reminder_at INTEGER CHECK(next_reminder_at IS NULL OR (typeof(next_reminder_at)='integer' AND next_reminder_at>=0)),
+  last_reminder_at INTEGER CHECK(last_reminder_at IS NULL OR (typeof(last_reminder_at)='integer' AND last_reminder_at>=0)),
+  stopped_at INTEGER CHECK(stopped_at IS NULL OR (typeof(stopped_at)='integer' AND stopped_at>=0)),
+  stop_notified_at INTEGER CHECK(stop_notified_at IS NULL OR (typeof(stop_notified_at)='integer' AND stop_notified_at>=0)),
+  stopped_task_id TEXT
+);
 CREATE TRIGGER IF NOT EXISTS word_test_items_insert BEFORE INSERT ON word_test_items
 BEGIN
   SELECT RAISE(ABORT, 'word test owner mismatch') WHERE NOT EXISTS (
