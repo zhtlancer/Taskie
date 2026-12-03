@@ -246,6 +246,7 @@
               完成于 {{ formatTime(activeTest.completed_at) }}。
             </p>
             <div class="flex flex-wrap gap-2">
+              <button type="button" :disabled="busy || Boolean(pendingRetry)" class="ui-button-primary" @click="practiceOpen = true">批量加入今日加练</button>
               <button
                 type="button"
                 :disabled="busy || !wrongItems.length"
@@ -389,6 +390,7 @@
     </main>
     <ChildTabBar :child-id="childId" />
   </div>
+    <WordTestPracticeModal v-if="practiceOpen && activeTest && answersConsistent" :key="activeTest.id" :test="activeTest" @close="practiceOpen = false" @busy="learningBusy = $event" @practice="openPractice" />
 </template>
 <script setup>
 import { computed, ref, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
@@ -398,6 +400,7 @@ import ChildTabBar from '../components/ChildTabBar.vue';
 import PageState from '../components/ParentPageState.vue';
 import WordTestBookPicker from '../components/WordTestBookPicker.vue';
 import WordTestQuestion from '../components/WordTestQuestion.vue';
+import WordTestPracticeModal from '../components/WordTestPracticeModal.vue';
 import { useAsyncScope } from '../composables/useAsyncScope';
 import { getToken, getDataGeneration } from '../utils/session';
 import { newRequestId } from '../utils/requestId';
@@ -442,6 +445,7 @@ const history = ref([]),
   historyError = ref(''),
   nextCursor = ref(null);
 const learningBusy = ref(false);
+const practiceOpen = ref(false);
 const busy = computed(() => writing.value || detailLoading.value || learningBusy.value),
   currentItem = computed(() => activeTest.value?.items.find((item) => item.id === currentItemId.value));
 const reviewItem = computed(() => activeTest.value?.items.find((item) => item.id === reviewItemId.value));
@@ -472,6 +476,7 @@ const stopAudio = () => {
   globalThis.speechSynthesis?.cancel();
 };
 function resetDetail() {
+  practiceOpen.value = false;
   learningBusy.value = false;
   detailSerial++;
   detailController?.abort();
@@ -526,6 +531,10 @@ function learningSaved(entry) {
   const missing = entry.skills.filter(row => !row.scheduled).map(row => row.skill === 'write' ? '书写' : '认读');
   notice.value = `已将「${entry.char}」标记为需学习。${ready.length ? `${ready.join('、')}将按计划纳入后续清单。` : ''}${missing.length ? `${missing.join('、')}尚无适用学习计划或数量为零，请家长核对学习计划的开关、数量、范围和分类。` : ''}`;
   notifyWordBooks(childId.value, 'zh');
+}
+function openPractice() {
+  practiceOpen.value = false;
+  router.push({ path:`/child/${childId.value}/word-study`, query:{ language:language.value }, hash:'#today-practice' });
 }
 function validForm(value) {
   return (

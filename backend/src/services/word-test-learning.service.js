@@ -8,6 +8,29 @@ const REASONS = ['needs_write', 'fix_strokes', 'fix_pinyin', 'needs_recognize'];
 class WordTestLearningService {
   constructor(db, tests, characters, study) { Object.assign(this, { db, tests, characters, study }); }
 
+  // Resolve only a live, unchanged source. Collection shares derivation without reopening memory.
+  target(test, item, index = null) {
+    const chars = Array.from(item.text);
+    if (index !== null && (!Number.isSafeInteger(index) || index < 0 || index >= chars.length)) throw fail(400, '请选择本题中的汉字');
+    const source = item.character_id && this.characters.getCharacter(item.character_id);
+    if (!source) throw fail(409, '原字词已被删除，不能从旧自测重新收录，请先核对字词本');
+    if (source.child_id !== test.child_id) throw fail(403, '不能标记其他孩子的字词');
+    if (source.char !== item.text) throw fail(409, '原字词内容已变化，请重新自测后操作');
+    let entry = source;
+    if (index !== null && chars.length > 1) {
+      const existing = this.db.prepare('SELECT id FROM characters WHERE child_id = ? AND char = ?').get(test.child_id, chars[index]);
+      entry = existing ? this.characters.getCharacter(existing.id) : this.characters.createCharacter({
+        child_id: test.child_id, char: chars[index], pinyin: item.pinyin.split(/\s+/)[index]
+      });
+      const snapshotIds = JSON.parse(item.source_books_json).map(book => book.id);
+      for (const book of source.books.filter(book => snapshotIds.includes(book.id))) {
+        if (!entry.books.some(member => member.id === book.id)) new WordBooksService(this.db).add(book.id,
+          { character_id: entry.id, pinyin_override: item.pinyin.split(/\s+/)[index] }, { role: 'parent' });
+      }
+    }
+    return entry;
+  }
+
   mark(testId, itemId, data, actor) {
     return this.db.transaction(() => {
       const test = this.tests.row(testId, actor);
@@ -29,26 +52,9 @@ class WordTestLearningService {
         return { ...entry, skills: skills.map(skill => ({ skill, scheduled: progress.find(row => row.skill === skill).scheduled })) };
       };
       return formSubmission(this.db, { body, user: actor }, 'word-test-learning', test.child_id, () => {
-        const source = item.character_id && this.characters.getCharacter(item.character_id);
-        if (!source) throw fail(409, '原字词已被删除，不能从旧自测重新收录，请先核对字词本');
-        if (source.child_id !== test.child_id) throw fail(403, '不能标记其他孩子的字词');
-        if (source.char !== item.text) throw fail(409, '原字词内容已变化，请重新自测后标记');
         // Freeze unscheduled days before changing classifications or memory deadlines.
         this.study.ensureScheduled(test.child_id);
-        let entry = source;
-        if (index !== null && chars.length > 1) {
-          const existing = this.db.prepare('SELECT id FROM characters WHERE child_id = ? AND char = ?').get(test.child_id, chars[index]);
-          entry = existing ? this.characters.getCharacter(existing.id) : this.characters.createCharacter({
-            child_id: test.child_id, char: chars[index], pinyin: item.pinyin.split(/\s+/)[index]
-          });
-          // A derived single character may inherit only this source's still-live snapshot books.
-          // No client-supplied book IDs or general child book-management permission are accepted.
-          const snapshotIds = JSON.parse(item.source_books_json).map(book => book.id);
-          for (const book of source.books.filter(book => snapshotIds.includes(book.id))) {
-            if (!entry.books.some(member => member.id === book.id)) new WordBooksService(this.db).add(book.id,
-              { character_id: entry.id, pinyin_override: item.pinyin.split(/\s+/)[index] }, { role: 'parent' });
-          }
-        }
+        const entry = this.target(test, item, index);
         const next = CATEGORIES.filter(key => key === 'error_prone' || reasons.includes(key) || entry.categories.includes(key));
         this.db.prepare('UPDATE characters SET categories = ? WHERE id = ?').run(JSON.stringify(next), entry.id);
         this.entries.reopen(entry, 'zh', skills);

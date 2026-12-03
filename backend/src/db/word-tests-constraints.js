@@ -248,7 +248,7 @@ function validateWordTests(db) {
     .prepare("SELECT * FROM form_submission_receipts WHERE kind LIKE 'word-test-%'")
     .iterate()) {
     if (
-      !['word-test-create', 'word-test-retry', 'word-test-answer', 'word-test-learning'].includes(receipt.kind) ||
+      !['word-test-create', 'word-test-retry', 'word-test-answer', 'word-test-learning', 'word-test-practice'].includes(receipt.kind) ||
       !['parent', 'child'].includes(receipt.actor) ||
       !/^[a-zA-Z0-9_-]{8,100}$/.test(receipt.id) ||
       !/^[a-f0-9]{64}$/.test(receipt.fingerprint) ||
@@ -265,6 +265,9 @@ function validateWordTests(db) {
         )
         .get(receipt.record_id);
       if (item && (item.answer_request_id !== receipt.id || item.child_id !== receipt.child_id)) bad();
+    } else if (receipt.kind === 'word-test-practice') {
+      const test = byId.get(receipt.record_id);
+      if (test && (test.child_id !== receipt.child_id || test.status !== 'completed')) bad();
     } else {
       const test = byId.get(receipt.record_id);
       if (test && (test.child_id !== receipt.child_id || test.created_by !== receipt.actor)) bad();

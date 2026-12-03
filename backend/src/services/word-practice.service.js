@@ -39,27 +39,34 @@ class WordPracticeService {
       if (!entry) throw fail(404, '词条已被移除，请重新查询');
       if (entry.child_id !== childId) throw fail(403, '不能加入其他孩子的词条');
       if (data.expected_text !== undefined && data.expected_text !== (entry.char || entry.word)) throw fail(409, '词条内容已变化，请重新查询后加入');
-      const col = language === 'zh' ? 'character_id' : 'english_word_id', today = getTodayDate();
-      let first;
-      for (const skill of skills) {
-        let row = this.db.prepare(`SELECT q.id FROM word_practice_queue q LEFT JOIN word_tests t ON t.id = q.test_id
-          LEFT JOIN word_practice_sessions s ON s.test_id = q.test_id WHERE q.child_id = ? AND q.${col} = ? AND q.skill = ?
-          AND (q.test_id IS NULL OR t.status = 'in_progress' OR s.earned_date = ? OR q.queued_date = ?) ORDER BY q.created_at LIMIT 1`)
-          .get(childId, entryId, skill, today, today);
-        if (!row) {
-          if (this.db.prepare("SELECT COUNT(*) n FROM word_practice_queue WHERE child_id = ? AND language = ? AND test_id IS NULL").get(childId, language).n >= 400) throw fail(400, '待练清单已满，请先完成或整理已有字词');
-          row = { id: generateId() };
-          this.db.prepare(`INSERT INTO word_practice_queue(id,child_id,language,character_id,english_word_id,skill,queued_date,created_at)
-            VALUES (?,?,?,?,?,?,?,?)`).run(row.id, childId, language, language === 'zh' ? entryId : null, language === 'en' ? entryId : null, skill, today, new Date().toISOString());
-        }
-        first ||= row.id;
-      }
-      return { id: first, child_id: childId };
+      const results = this.collect(childId, language, entryId, skills);
+      return { id:results[0].id, child_id:childId };
     }, id => {
       const row = this.db.prepare('SELECT id,child_id FROM word_practice_queue WHERE id = ?').get(id);
       return row || null;
     }))();
   }
+  collect(childId, language, entryId, skills) {
+    const col = language === 'zh' ? 'character_id' : 'english_word_id', today = getTodayDate();
+    return [...new Set(skills)].map(skill => {
+      let row = this.db.prepare(`SELECT q.id, q.test_id, i.result, t.status test_status, s.earned_date FROM word_practice_queue q
+        LEFT JOIN word_tests t ON t.id = q.test_id LEFT JOIN word_practice_sessions s ON s.test_id = q.test_id
+        LEFT JOIN word_test_items i ON i.test_id = q.test_id AND i.source_id = q.${col}
+        WHERE q.child_id = ? AND q.${col} = ? AND q.skill = ?
+        AND (q.test_id IS NULL OR t.status = 'in_progress' OR s.earned_date = ? OR q.queued_date = ?)
+        ORDER BY q.created_at, q.rowid LIMIT 1`).get(childId, entryId, skill, today, today);
+      const added = !row;
+      if (!row) {
+        if (this.db.prepare("SELECT COUNT(*) n FROM word_practice_queue WHERE child_id = ? AND language = ? AND test_id IS NULL").get(childId, language).n >= 400) throw fail(400, '待练清单已满，请先完成或整理已有字词');
+        row = { id:generateId() };
+        this.db.prepare(`INSERT INTO word_practice_queue(id,child_id,language,character_id,english_word_id,skill,queued_date,created_at)
+          VALUES (?,?,?,?,?,?,?,?)`).run(row.id, childId, language, language === 'zh' ? entryId : null, language === 'en' ? entryId : null, skill, today, new Date().toISOString());
+      }
+      const status = !row.test_id ? 'pending' : row.test_status === 'in_progress' ? 'in_progress' : 'completed';
+      return { id:row.id, skill, added, status };
+    });
+  }
+
   remove(childId, id, actor) {
     this.tests.child(childId, actor);
     const row = this.db.prepare('SELECT * FROM word_practice_queue WHERE id = ?').get(id);
@@ -68,6 +75,38 @@ class WordPracticeService {
     if (row.test_id) throw fail(409, '已开始的练习需要保留，请继续完成');
     this.db.prepare('DELETE FROM word_practice_queue WHERE id = ?').run(id);
     return { removed: true };
+  }
+  collectTest(testId, data, actor) {
+    return this.db.transaction(() => {
+      const test = this.tests.row(testId, actor);
+      if (test.status !== 'completed') throw fail(409, '请先完成本场自测，再批量收集');
+      if (typeof data.request_id !== 'string' || !Array.isArray(data.selections) || !data.selections.length || data.selections.length > 200) throw fail(400, '请选择 1 至 200 项加练内容');
+      return formSubmission(this.db, { body: { request_id:data.request_id, test_id:testId, selections:data.selections }, user:actor },
+        'word-test-practice', test.child_id, () => {
+          const results = [];
+          for (const selection of data.selections) {
+            if (!selection || typeof selection.item_id !== 'string') throw fail(400, '自测题目无效');
+            const { item } = this.tests.item(testId, selection.item_id, actor);
+            let entry, skills;
+            if (test.language === 'zh') {
+              const reasons = selection.reasons;
+              if (!Array.isArray(reasons) || !reasons.length || reasons.some(reason => !['needs_write','fix_strokes','fix_pinyin','needs_recognize'].includes(reason))) throw fail(400, '请选择有效的问题点');
+              skills = [...new Set(reasons.map(reason => ['needs_write','fix_strokes'].includes(reason) ? 'write' : 'recognize'))];
+              entry = this.tests.learning.target(test, item, selection.character_index ?? null);
+            } else {
+              if (selection.character_index != null) throw fail(400, '英语单词请按整个词收集');
+              skills = selection.skills;
+              if (!Array.isArray(skills) || !skills.length || skills.some(skill => !['recognize','write'].includes(skill))) throw fail(400, '请选择有效的加练技能');
+              entry = this.entries.entry(item.english_word_id, 'en');
+              if (!entry || entry.child_id !== test.child_id || entry.word !== item.text) throw fail(409, `「${item.text}」已删除或改名，请重新核对单词本`);
+            }
+            for (const result of this.collect(test.child_id, test.language, entry.id, skills)) {
+              if (!results.some(row => row.id === result.id)) results.push({ ...result, text:entry.char || entry.word });
+            }
+          }
+          return { id:testId, child_id:test.child_id, results, replayed:false };
+        }, () => ({ id:testId, child_id:test.child_id, results:[], replayed:true }));
+    })();
   }
   active(childId, language, skill) {
     return this.db.prepare(`SELECT t.id FROM word_practice_sessions s JOIN word_tests t ON t.id = s.test_id
