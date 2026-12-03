@@ -208,6 +208,7 @@ export const api = {
   removeWordPractice: (childId, id, generation, options = {}) => remove(`/children/${childId}/word-practice/items/${id}`, { ...options, headers: { ...generationHeaders(generation ?? getDataGeneration()), ...options.headers } }),
   startWordPractice: (childId, language, data, generation) => post(`/children/${childId}/word-practice/${language}/start`, data, formOptions(generation ?? getDataGeneration())),
   collectWordTestPractice: (testId, data, generation) => post(`/word-tests/${testId}/practice`, data, formOptions(generation ?? getDataGeneration())),
+  collectWordStudyPractice: (batchId, data, generation) => post(`/word-study/batches/${batchId}/practice`, data, formOptions(generation ?? getDataGeneration())),
   answerWordTest: (id, itemId, data, options) => idempotentPost(`/word-tests/${id}/items/${itemId}/answer`, data, options),
   markWordTestLearning: (id, itemId, data, generation) => post(`/word-tests/${id}/items/${itemId}/learning`, data, formOptions(generation ?? getDataGeneration())),
   lookupWordEntryLearning: (childId, language, text, signal) => get(`/children/${childId}/word-entry-learning`, { language, text }, signal, { silentError: true, preserveError: true }),

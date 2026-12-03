@@ -1,12 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { testPracticeRows, practiceSelections, validPracticeDraftRows, validPracticeRows } from '../src/utils/wordTestPractice.js';
+import { practiceRows, practiceSelections, validPracticeDraftRows, validPracticeRows } from '../src/utils/wordPracticeCollection.js';
 test('default collection follows wrong results including prompted/unknown, and permits correct selections', () => {
   const test = { language:'en', skill:'write', items:[
     { id:'a', text:'May', result:'correct', grade:'fluent' }, { id:'b', text:'June', result:'correct', grade:'hesitant' },
     { id:'c', text:'July', result:'wrong', grade:'prompted' }, { id:'d', text:'August', result:'wrong', grade:'unknown' },
   ] };
-  const rows = testPracticeRows(test);
+  const rows = practiceRows(test);
   assert.deepEqual(practiceSelections(rows,'en').map(row => row.item_id),['c','d']);
   rows[0].selected = true; rows[0].skills = ['recognize','write'];
   assert.deepEqual(practiceSelections(rows,'en')[0],{ item_id:'a', skills:['recognize','write'] });
@@ -21,7 +21,7 @@ test('default collection follows wrong results including prompted/unknown, and p
 });
 test('Chinese single-character selections preserve positions, skills reasons and strict draft boundaries', () => {
   const test = { language:'zh', skill:'recognize', items:[{ id:'a', text:'学校', result:'wrong' }, { id:'b', text:'云', result:'correct' }] };
-  const rows = testPracticeRows(test);
+  const rows = practiceRows(test);
   assert.deepEqual(practiceSelections(rows,'zh'),[{ item_id:'a', character_index:null, reasons:['needs_recognize'] }]);
   rows[0].indexes = [0,1]; rows[0].reasons = ['fix_pinyin','fix_strokes'];
   assert.equal(practiceSelections(rows,'zh').length,2); assert.equal(validPracticeRows(rows,test),true);
@@ -34,4 +34,13 @@ test('Chinese single-character selections preserve positions, skills reasons and
   assert.equal(validPracticeDraftRows([rows[1], rows[0]],test),false);
   assert.equal(validPracticeRows([rows[1], rows[0]],test),false);
   assert.equal(validPracticeRows([{ ...rows[0], item_id:'another' }, rows[1]],test),false);
+});
+test('daily learning defaults include hinted and again but leave good results optional', () => {
+  const record = { skill:'recognize', language:'zh', items:[
+    { id:'a',text:'学校',result:'hinted' }, { id:'b',text:'云',result:'again' }, { id:'c',text:'山',result:'good' },
+  ] };
+  const rows=practiceRows(record);
+  assert.deepEqual(rows.map(row=>row.selected),[true,true,false]);
+  assert.deepEqual(practiceSelections(rows,'zh').map(row=>row.item_id),['a','b']);
+  assert.equal(validPracticeRows(rows,record),true);
 });

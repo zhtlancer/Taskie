@@ -2,8 +2,8 @@ export const practiceReasons = [
   { key:'needs_write', label:'不会写' }, { key:'fix_strokes', label:'笔画不对' },
   { key:'fix_pinyin', label:'拼音不对' }, { key:'needs_recognize', label:'不会认读' },
 ];
-export function testPracticeRows(test) {
-  return test.items.map(item => ({ item_id:item.id, selected:item.result === 'wrong', indexes:[-1],
+export function practiceRows(test) {
+  return test.items.map(item => ({ item_id:item.id, selected:['wrong','hinted','again'].includes(item.result), indexes:[-1],
     reasons:[test.skill === 'write' ? 'needs_write' : 'needs_recognize'], skills:[test.skill] }));
 }
 export function practiceSelections(rows, language) {

@@ -11,7 +11,7 @@
             <button
               type="button"
               role="tab"
-              :disabled="busy || practiceBusy || loading || refreshing || Boolean(active)"
+              :disabled="busy || practiceBusy || Boolean(collection) || loading || refreshing || Boolean(active)"
               :aria-selected="language === 'zh'"
               class="min-h-11 min-w-11 px-3 py-1 rounded-lg text-xs font-black transition-all"
               :class="language === 'zh' ? 'bg-white dark:bg-slate-900 text-brand-600 dark:text-brand-300 shadow-xs' : 'text-slate-600 dark:text-slate-300'"
@@ -22,7 +22,7 @@
             <button
               type="button"
               role="tab"
-              :disabled="busy || practiceBusy || loading || refreshing || Boolean(active)"
+              :disabled="busy || practiceBusy || Boolean(collection) || loading || refreshing || Boolean(active)"
               :aria-selected="language === 'en'"
               class="min-h-11 min-w-11 px-3 py-1 rounded-lg text-xs font-black transition-all"
               :class="language === 'en' ? 'bg-white dark:bg-slate-900 text-brand-600 dark:text-brand-300 shadow-xs' : 'text-slate-600 dark:text-slate-300'"
@@ -79,6 +79,7 @@
             <details class="mt-2"><summary class="min-h-[44px] py-3 text-xs text-slate-500 dark:text-slate-400 cursor-pointer">查看字词清单与练习结果</summary><div class="flex flex-wrap gap-2">
               <button v-for="(item, idx) in batch.items" :key="item.id" :disabled="busy" class="min-h-[44px] px-3 py-2 rounded-lg border text-xs" :class="item.result === 'good' ? 'text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800' : item.result ? 'text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800' : 'text-slate-500 dark:text-slate-400 border-slate-200 dark:border-slate-700'" @click="openItem(day, batch, item)">{{ day.language === 'en' && day.skill === 'write' && !item.result ? `待默写 #${idx + 1}` : item.text }} · {{ resultName(item.result) }}</button>
             </div></details>
+            <button v-if="batch.completed_at && batch.items.length" type="button" :disabled="busy || practiceBusy || collectBusy" class="ui-button-secondary mt-2" :aria-label="`收集${day.title}${batch.is_extra ? '追加' : '基础'}本组结果`" @click="openCollection(day, batch)">本组结果加入今日加练</button>
           </div>
           <p v-if="day.remaining_early" class="text-xs text-slate-400">还有 {{ day.remaining_early }} 项可提前巩固，答对不会跳过原定复习阶段。</p>
           <div v-if="day.base_done" class="flex flex-wrap items-center gap-3">
@@ -87,7 +88,7 @@
           </div>
         </section>
       </template>
-      <WordPracticePanel v-if="calendar.ready" :child-id="childId" :language="language" :date="calendar.today" :disabled="busy || Boolean(active)" @busy="practiceBusy = $event" />
+      <WordPracticePanel v-if="calendar.ready" :child-id="childId" :language="language" :date="calendar.today" :disabled="busy || Boolean(active) || Boolean(collection)" @busy="practiceBusy = $event" />
       <div v-if="calendar.ready" data-study-history class="space-y-2">
         <div v-if="historyLoading || historyError" :role="historyError ? 'alert' : 'status'" class="flex flex-wrap items-center justify-between gap-2 rounded-xl border p-3 text-xs" :class="historyError ? 'border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-200' : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'">
           <span>{{ historyLoading ? (hasHistory ? '正在更新学习记录，当前显示上次读取的数据。' : '正在读取学习记录…') : `${historyError}${hasHistory ? ' 当前显示上次读取的数据。' : ''}` }}</span>
@@ -101,7 +102,7 @@
       </div>
     </main>
 
-    <UiDialog v-if="active" :title="`${skillName(active.skill)}练习 · ${active.item.is_early ? '提前巩固（不升级周期）' : active.item.kind === 'review' ? '复习' : '新学'}`" :busy="busy" close-label="关闭练习" @close="closePractice">
+    <UiDialog v-if="active" :title="`${skillName(active.skill)}练习 · ${active.item.is_early ? '提前巩固（不升级周期）' : active.item.kind === 'review' ? '复习' : '新学'}`" :busy="busy || collectBusy" close-label="关闭练习" @close="closePractice">
       <div class="space-y-4 text-center">
         <div v-if="expiredPractice" role="status" class="rounded-xl bg-amber-50 dark:bg-amber-950/40 p-3 text-sm text-amber-800 dark:text-amber-200 space-y-2">
           <p>已经到新的一天，昨天的清单不能再记录了。请换成今天的清单继续练习。</p>
@@ -210,6 +211,7 @@
               <p v-if="confirmedAttempt" role="status" class="text-sm text-emerald-700 dark:text-emerald-300">这次练习已经记下了</p>
               <p v-if="nextDue" class="text-xs text-brand-600 dark:text-brand-300">下次复习：{{ nextDue }}</p>
               <p class="text-sm text-emerald-700 dark:text-emerald-300">已记录“{{ resultName(feedbackResult) }}”。同日再练不会重复加分或连续升级。</p>
+              <button v-if="['hinted','again'].includes(feedbackResult)" type="button" :disabled="busy || collectBusy" class="ui-button-secondary" @click="collectActive">加入今日加练</button>
               <button :disabled="busy" class="min-h-[44px] px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm font-bold mr-2 disabled:opacity-50" @click="resetPracticeTry">再练一次</button>
               <button :disabled="busy" class="min-h-[44px] px-4 py-2 rounded-xl bg-brand-500 text-white text-sm font-bold disabled:opacity-50" @click="nextItem">下一项 / 返回清单</button>
             </div>
@@ -241,6 +243,7 @@
             <p v-if="confirmedAttempt" role="status" class="text-sm text-emerald-700 dark:text-emerald-300">这次练习已经记下了</p>
             <p v-if="nextDue" class="text-xs text-brand-600 dark:text-brand-300">下次复习：{{ nextDue }}</p>
             <p class="text-sm text-emerald-700 dark:text-emerald-300">已记录“{{ resultName(feedbackResult) }}”。同日再练不会重复加分或连续升级。</p>
+            <button v-if="['hinted','again'].includes(feedbackResult)" type="button" :disabled="busy || collectBusy" class="ui-button-secondary" @click="collectActive">加入今日加练</button>
             <button :disabled="busy" class="min-h-[44px] px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm font-bold mr-2 disabled:opacity-50" @click="revealed = false; feedbackResult = null">再练一次</button>
             <button :disabled="busy" class="min-h-[44px] px-4 py-2 rounded-xl bg-brand-500 text-white text-sm font-bold disabled:opacity-50" @click="nextItem">下一项 / 返回清单</button>
           </div>
@@ -249,15 +252,16 @@
         <p v-if="error" role="alert" class="text-sm text-rose-600 dark:text-rose-300">{{ error }}</p>
       </div>
     </UiDialog>
+    <WordPracticeCollectModal v-if="collection" :key="collection.key" source="study" :record="collection.record" :draft-key="collection.draftKey" @busy="collectBusy = $event" @close="collection = null" @practice="openCollectedPractice" />
     <ChildTabBar :child-id="childId" />
   </div>
 </template>
 
 <script setup>
-import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, onMounted, onBeforeUnmount, ref, watch, nextTick } from 'vue';
 import { audioClips } from '../utils/englishAudio';
 import EnglishPronunciations from '../components/EnglishPronunciations.vue';
-import { useRoute, useRouter } from 'vue-router';
+import { useRoute, useRouter, onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router';
 import api from '../api/client';
 import { compareSpellingAnswer } from '../utils/englishWord';
 import { playDictionaryAudio, stopDictionaryAudio } from '../utils/dictionaryAudio';
@@ -270,6 +274,7 @@ import { currentRole, getToken } from '../utils/session';
 import { useAsyncScope } from '../composables/useAsyncScope';
 import PageState from '../components/ParentPageState.vue';
 import WordPracticePanel from '../components/WordPracticePanel.vue';
+import WordPracticeCollectModal from '../components/WordPracticeCollectModal.vue';
 import { loadLearningFont } from '../utils/learningFont';
 
 const route = useRoute(), router = useRouter(), childId = computed(() => route.params.id);
@@ -288,6 +293,7 @@ function showAllSkills() {
 }
 const loading = ref(true), busy = ref(false), error = ref(''), notice = ref('');
 const practiceBusy = ref(false);
+const collection = ref(null), collectBusy = ref(false);
 const hasOverview = ref(false), refreshing = ref(false), studyReadError = ref('');
 const hasHistory = ref(false), historyLoading = ref(false), historyError = ref('');
 const readOptions = { silentError: true, preserveError: true };
@@ -312,6 +318,7 @@ let studyController, historyController;
 const scopeEpoch = ref(0);
 const { capture } = useAsyncScope(() => [childId.value, language.value], resetStudyScope);
 function resetStudyScope() {
+  collection.value = null; collectBusy.value = false;
   asParent.value = currentRole() === 'parent';
   studySerial++; historySerial++;
   studyController?.abort(); historyController?.abort();
@@ -345,7 +352,7 @@ function retryEarlierServerDate() {
     refresh({ includeHistory: false });
   }, 5000);
 }
-const canReload = () => Boolean(getToken()) && calendar.ready && !active.value && !pendingAttempt.value && !busy.value;
+const canReload = () => Boolean(getToken()) && calendar.ready && !active.value && !collection.value && !pendingAttempt.value && !busy.value;
 function reloadStudyDay() {
   if (canReload() && (!hasOverview.value || dayChanged.value) && pendingDate !== calendar.today) refresh();
 }
@@ -359,7 +366,7 @@ watch(() => [calendar.today, calendar.ready, calendar.timeZone, childId.value], 
     refreshHistory();
   }
 });
-watch(() => [calendar.today, calendar.ready, calendar.timeZone, childId.value, scopeEpoch.value, active.value, pendingAttempt.value, busy.value], reloadStudyDay);
+watch(() => [calendar.today, calendar.ready, calendar.timeZone, childId.value, scopeEpoch.value, active.value, collection.value, pendingAttempt.value, busy.value], reloadStudyDay);
 watch(() => [active.value, busy.value], () => { if (!canReload()) stopRetry(); });
 const requestId = () => globalThis.crypto?.randomUUID?.() || `study-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 const skillName = skill => {
@@ -367,14 +374,14 @@ const skillName = skill => {
   return skill === 'write' ? '书写' : '认读';
 };
 function switchLanguage(nextLang) {
-  if (nextLang === language.value || busy.value || loading.value || refreshing.value || active.value) return;
+  if (nextLang === language.value || busy.value || collectBusy.value || collection.value || practiceBusy.value || loading.value || refreshing.value || active.value) return;
   language.value = nextLang;
   router.replace({ query: { ...route.query, language: nextLang } });
   refresh();
 }
 watch(() => route.query.language, (val) => {
   const next = val === 'en' ? 'en' : 'zh';
-  if (next !== language.value && !active.value && !busy.value) {
+  if (next !== language.value && !active.value && !collection.value && !busy.value) {
     language.value = next;
     refresh();
   }
@@ -485,6 +492,7 @@ function resetPracticeTry() {
 }
 
 function openItem(day, batch, item) {
+  if (collectBusy.value || collection.value) return;
   stopRetry();
   const lang = day.language || language.value || 'zh';
   active.value = { dayId: day.id, batchId: batch.id, skill: day.skill, language: lang, item };
@@ -494,7 +502,7 @@ function openItem(day, batch, item) {
   if (lang === 'en') englishAudio.value = audioClips(item.audio_refs || []);
 }
 function begin(day, batch) { const item = batch.items.find(item => !item.result); if (item) openItem(day, batch, item); }
-function closePractice() { if (!busy.value) { resetEnglishAudio(); active.value = null; pendingAttempt.value = null; } }
+function closePractice() { if (!busy.value && !collectBusy.value) { resetEnglishAudio(); active.value = null; pendingAttempt.value = null; } }
 function switchToToday() {
   if (busy.value) return;
   closePractice();
@@ -509,8 +517,34 @@ function nextItem() {
   const item = batch?.items.find(item => !item.result);
   if (item) openItem(day, batch, item); else closePractice();
 }
+function openCollection(day, batch, itemId = null) {
+  if (busy.value || collectBusy.value || practiceBusy.value || uncertainAttempt.value) return;
+  const items = batch.items.filter(item => item.result && (!itemId || item.id === itemId));
+  if (!items.length) return;
+  const draftKey = itemId ? `item:${itemId}` : '';
+  collection.value = { key:`${batch.id}:${draftKey}`, draftKey,
+    record:JSON.parse(JSON.stringify({ id:batch.id, child_id:childId.value, language:day.language || language.value, skill:day.skill, items })) };
+}
+function collectActive() {
+  if (!active.value) return;
+  const day = days.value.find(day => day.id === active.value.dayId);
+  const batch = day?.batches.find(batch => batch.id === active.value.batchId);
+  if (batch) openCollection(day, batch, active.value.item.id);
+}
+async function openCollectedPractice() {
+  if (collectBusy.value) return;
+  collection.value = null;
+  closePractice();
+  await nextTick();
+  await router.replace({ query:{ ...route.query, language:language.value }, hash:'#today-practice' });
+  await nextTick();
+  const panel = document.getElementById('today-practice');
+  panel?.scrollIntoView({ block:'start' }); panel?.focus({ preventScroll:true });
+}
+onBeforeRouteLeave(() => !collectBusy.value);
+onBeforeRouteUpdate(() => !collectBusy.value);
 async function grade(result) {
-  if (busy.value || !active.value || expiredPractice.value) return;
+  if (busy.value || collectBusy.value || collection.value || !active.value || expiredPractice.value) return;
   // Check immediately too: the clock/visibility tick may not have run yet.
   // Already-sent requests finish below with their original attempt unchanged.
   calendar.refreshToday();
@@ -540,7 +574,7 @@ async function grade(result) {
   finally { if (matchesScope()) busy.value = false; }
 }
 async function extra(day) {
-  if (busy.value) return;
+  if (busy.value || collectBusy.value || collection.value) return;
   busy.value = true; error.value = '';
   const matchesScope = capture();
   try {

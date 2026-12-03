@@ -10,4 +10,6 @@ module.exports = async function wordPracticeRoutes(app, { wordPracticeService: p
     practice.remove(request.params.id, request.params.itemId, request.user)));
   app.post('/children/:id/word-practice/:language/start', generationWrite(app, request =>
     practice.start(request.params.id, request.params.language, request.body || {}, request.user)));
+  app.post('/word-study/batches/:id/practice', generationWrite(app, request =>
+    practice.collectStudy(request.params.id, request.body || {}, request.user)));
 };

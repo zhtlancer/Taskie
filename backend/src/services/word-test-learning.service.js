@@ -1,6 +1,7 @@
 const { CATEGORIES } = require('./characters.service');
 const WordBooksService = require('./word-books.service');
 const { formSubmission } = require('../utils/form-submission');
+const { parsePinyinInput } = require('../utils/pinyin-input');
 const fail = (status, message) => ({ status, message });
 const REASONS = ['needs_write', 'fix_strokes', 'fix_pinyin', 'needs_recognize'];
 
@@ -13,19 +14,21 @@ class WordTestLearningService {
     const chars = Array.from(item.text);
     if (index !== null && (!Number.isSafeInteger(index) || index < 0 || index >= chars.length)) throw fail(400, '请选择本题中的汉字');
     const source = item.character_id && this.characters.getCharacter(item.character_id);
-    if (!source) throw fail(409, '原字词已被删除，不能从旧自测重新收录，请先核对字词本');
+    if (!source) throw fail(409, '原字词已被删除，不能从旧练习重新收录，请先核对字词本');
     if (source.child_id !== test.child_id) throw fail(403, '不能标记其他孩子的字词');
-    if (source.char !== item.text) throw fail(409, '原字词内容已变化，请重新自测后操作');
+    if (source.char !== item.text) throw fail(409, '原字词内容已变化，请重新核对字词后操作');
     let entry = source;
     if (index !== null && chars.length > 1) {
+      if (typeof item.pinyin !== 'string' || !item.pinyin.trim()) throw fail(400, '这份旧清单未保存完整拼音，请重新查字确认读音后收集单字');
+      const pinyin = parsePinyinInput(item.pinyin, item.text).split(/\s+/)[index];
       const existing = this.db.prepare('SELECT id FROM characters WHERE child_id = ? AND char = ?').get(test.child_id, chars[index]);
       entry = existing ? this.characters.getCharacter(existing.id) : this.characters.createCharacter({
-        child_id: test.child_id, char: chars[index], pinyin: item.pinyin.split(/\s+/)[index]
+        child_id: test.child_id, char: chars[index], pinyin
       });
       const snapshotIds = JSON.parse(item.source_books_json).map(book => book.id);
       for (const book of source.books.filter(book => snapshotIds.includes(book.id))) {
         if (!entry.books.some(member => member.id === book.id)) new WordBooksService(this.db).add(book.id,
-          { character_id: entry.id, pinyin_override: item.pinyin.split(/\s+/)[index] }, { role: 'parent' });
+          { character_id: entry.id, pinyin_override: pinyin }, { role: 'parent' });
       }
     }
     return entry;

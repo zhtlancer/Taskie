@@ -83,31 +83,62 @@ class WordPracticeService {
       if (typeof data.request_id !== 'string' || !Array.isArray(data.selections) || !data.selections.length || data.selections.length > 200) throw fail(400, '请选择 1 至 200 项加练内容');
       return formSubmission(this.db, { body: { request_id:data.request_id, test_id:testId, selections:data.selections }, user:actor },
         'word-test-practice', test.child_id, () => {
-          const results = [];
-          for (const selection of data.selections) {
-            if (!selection || typeof selection.item_id !== 'string') throw fail(400, '自测题目无效');
-            const { item } = this.tests.item(testId, selection.item_id, actor);
-            let entry, skills;
-            if (test.language === 'zh') {
-              const reasons = selection.reasons;
-              if (!Array.isArray(reasons) || !reasons.length || reasons.some(reason => !['needs_write','fix_strokes','fix_pinyin','needs_recognize'].includes(reason))) throw fail(400, '请选择有效的问题点');
-              skills = [...new Set(reasons.map(reason => ['needs_write','fix_strokes'].includes(reason) ? 'write' : 'recognize'))];
-              entry = this.tests.learning.target(test, item, selection.character_index ?? null);
-            } else {
-              if (selection.character_index != null) throw fail(400, '英语单词请按整个词收集');
-              skills = selection.skills;
-              if (!Array.isArray(skills) || !skills.length || skills.some(skill => !['recognize','write'].includes(skill))) throw fail(400, '请选择有效的加练技能');
-              entry = this.entries.entry(item.english_word_id, 'en');
-              if (!entry || entry.child_id !== test.child_id || entry.word !== item.text) throw fail(409, `「${item.text}」已删除或改名，请重新核对单词本`);
-            }
-            for (const result of this.collect(test.child_id, test.language, entry.id, skills)) {
-              if (!results.some(row => row.id === result.id)) results.push({ ...result, text:entry.char || entry.word });
-            }
-          }
+          const results = this.collectItems(test, data.selections, selection => this.tests.item(testId, selection.item_id, actor).item);
           return { id:testId, child_id:test.child_id, results, replayed:false };
         }, () => ({ id:testId, child_id:test.child_id, results:[], replayed:true }));
     })();
   }
+  collectItems(context, selections, readItem) {
+    const results = [];
+    for (const selection of selections) {
+      if (!selection || typeof selection.item_id !== 'string') throw fail(400, '练习条目无效');
+      const item = readItem(selection);
+      let entry, skills;
+      if (context.language === 'zh') {
+        const reasons = selection.reasons;
+        if (!Array.isArray(reasons) || !reasons.length || reasons.some(reason => !['needs_write','fix_strokes','fix_pinyin','needs_recognize'].includes(reason))) throw fail(400, '请选择有效的问题点');
+        skills = [...new Set(reasons.map(reason => ['needs_write','fix_strokes'].includes(reason) ? 'write' : 'recognize'))];
+        entry = this.tests.learning.target(context, item, selection.character_index ?? null);
+      } else {
+        if (selection.character_index != null) throw fail(400, '英语单词请按整个词收集');
+        skills = selection.skills;
+        if (!Array.isArray(skills) || !skills.length || skills.some(skill => !['recognize','write'].includes(skill))) throw fail(400, '请选择有效的加练技能');
+        entry = this.entries.entry(item.english_word_id, 'en');
+        if (!entry || entry.child_id !== context.child_id || entry.word !== item.text) throw fail(409, `「${item.text}」已删除或改名，请重新核对单词本`);
+      }
+      for (const result of this.collect(context.child_id, context.language, entry.id, skills)) {
+        if (!results.some(row => row.id === result.id)) results.push({ ...result, text:entry.char || entry.word });
+      }
+    }
+    return results;
+  }
+  studyBatch(batchId, actor) {
+    const batch = this.db.prepare(`SELECT b.id, b.day_id, d.child_id, d.language, d.skill FROM word_study_batches b
+      JOIN word_study_days d ON d.id=b.day_id WHERE b.id=?`).get(batchId);
+    if (!batch) throw fail(404, '学习小组不存在');
+    this.scope(batch.child_id, batch.language || 'zh', actor);
+    return batch;
+  }
+  collectStudy(batchId, data, actor) {
+    return this.db.transaction(() => {
+      const batch = this.studyBatch(batchId, actor);
+      if (typeof data.request_id !== 'string' || !Array.isArray(data.selections) || !data.selections.length || data.selections.length > 200) throw fail(400, '请选择 1 至 200 项加练内容');
+      return formSubmission(this.db, { body:{ request_id:data.request_id, batch_id:batchId, selections:data.selections }, user:actor },
+        'word-study-practice', batch.child_id, () => {
+          const results = this.collectItems(batch, data.selections, selection => {
+            const item = this.db.prepare('SELECT * FROM word_study_items WHERE batch_id=? AND id=?').get(batchId, selection.item_id);
+            if (!item) throw fail(404, '条目不属于本组学习');
+            if (!item.result) throw fail(409, '请先记录本项学习结果，再加入今日加练');
+            // Daily book plans retain one known source; all/legacy lists have no historical membership snapshot.
+            const source = this.db.prepare(`SELECT source_book_id id, source_book_name name FROM word_study_day_scope_items
+              WHERE day_id=? AND source_id=? AND text=?`).get(batch.day_id, item.character_id || item.english_word_id, item.text);
+            return { ...item, source_books_json:JSON.stringify(source ? [source] : []) };
+          });
+          return { id:batchId, child_id:batch.child_id, results, replayed:false };
+        }, () => ({ id:batchId, child_id:batch.child_id, results:[], replayed:true }));
+    })();
+  }
+
   active(childId, language, skill) {
     return this.db.prepare(`SELECT t.id FROM word_practice_sessions s JOIN word_tests t ON t.id = s.test_id
       WHERE t.child_id = ? AND t.language = ? AND t.skill = ? AND t.status = 'in_progress'`).get(childId, language, skill);

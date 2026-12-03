@@ -390,7 +390,7 @@
     </main>
     <ChildTabBar :child-id="childId" />
   </div>
-    <WordTestPracticeModal v-if="practiceOpen && activeTest && answersConsistent" :key="activeTest.id" :test="activeTest" @close="practiceOpen = false" @busy="learningBusy = $event" @practice="openPractice" />
+    <WordPracticeCollectModal v-if="practiceOpen && activeTest && answersConsistent" :key="activeTest.id" :record="activeTest" @close="practiceOpen = false" @busy="learningBusy = $event" @practice="openPractice" />
 </template>
 <script setup>
 import { computed, ref, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
@@ -400,7 +400,7 @@ import ChildTabBar from '../components/ChildTabBar.vue';
 import PageState from '../components/ParentPageState.vue';
 import WordTestBookPicker from '../components/WordTestBookPicker.vue';
 import WordTestQuestion from '../components/WordTestQuestion.vue';
-import WordTestPracticeModal from '../components/WordTestPracticeModal.vue';
+import WordPracticeCollectModal from '../components/WordPracticeCollectModal.vue';
 import { useAsyncScope } from '../composables/useAsyncScope';
 import { getToken, getDataGeneration } from '../utils/session';
 import { newRequestId } from '../utils/requestId';

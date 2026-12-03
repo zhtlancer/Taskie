@@ -29,5 +29,11 @@ function validateWordPractice(db) {
     (s.points>0 AND (s.reward_day_id IS NULL OR s.eligible_date IS NOT s.earned_date OR t.parent_test_id IS NOT NULL)) LIMIT 1`).get()) bad();
   if (db.prepare(`SELECT 1 FROM word_practice_sessions s JOIN word_tests t ON t.id=s.test_id WHERE t.status='in_progress'
     GROUP BY t.child_id,t.language,t.skill HAVING COUNT(*)>1 LIMIT 1`).get()) bad();
+  for (const receipt of db.prepare("SELECT * FROM form_submission_receipts WHERE kind='word-study-practice'").iterate()) {
+    const owner = db.prepare(`SELECT d.child_id FROM word_study_batches b JOIN word_study_days d ON d.id=b.day_id WHERE b.id=?`).get(receipt.record_id);
+    if (!['parent','child'].includes(receipt.actor) || !/^[a-zA-Z0-9_-]{8,100}$/.test(receipt.id) ||
+      !/^[a-f0-9]{64}$/.test(receipt.fingerprint) || !Number.isFinite(Date.parse(receipt.created_at)) ||
+      (owner && owner.child_id !== receipt.child_id)) bad();
+  }
 }
 module.exports = { validateWordPractice };
