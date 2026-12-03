@@ -2,8 +2,7 @@ const { randomInt } = require('node:crypto');
 const { generateId } = require('../utils/crypto');
 const { formSubmission } = require('../utils/form-submission');
 const { bookIds, ownedBooks } = require('../utils/word-study-scope');
-const { reading } = require('./character-imports.service');
-const { normalizeAudioRefs } = require('../utils/english-audio');
+const { wordTestSnapshot } = require('../utils/word-test-snapshot');
 const { compareSpellingAnswer, normalizeEnglishCategories } = require('../utils/english-word');
 const { CATEGORIES } = require('./characters.service');
 const DICTATION_GRADES = { fluent: 'correct', hesitant: 'correct', prompted: 'wrong', unknown: 'wrong' };
@@ -45,10 +44,14 @@ class WordTestsService {
     this.child(test.child_id, actor);
     return test;
   }
+  describeTest(test) {
+    const practice = this.db.prepare('SELECT points, earned_date, completed_at FROM word_practice_sessions WHERE test_id = ?').get(test.id);
+    return { ...publicTest(test), ...(practice ? { practice } : {}) };
+  }
   get(id, actor) {
     const test = this.row(id, actor);
     return {
-      ...publicTest(test),
+      ...this.describeTest(test),
       items: this.db
         .prepare('SELECT * FROM word_test_items WHERE test_id = ? ORDER BY position')
         .all(id)
@@ -154,44 +157,12 @@ class WordTestsService {
               (normalized.scope_filter === 'error_prone' && !parse(row.categories).includes('error_prone'))
             )
               continue;
-            let snapshot = {
-              language: data.language,
-              source_id: row.id,
-              character_id: zh ? row.id : null,
-              english_word_id: zh ? null : row.id,
-              text: row.char || row.word,
-              pinyin: null,
-              phonetic: null,
-              meaning_zh: null,
-              meaning_en: null,
-              strict_case: 0,
-              audio_refs: null,
-              source_books: [],
-            };
-            if (zh) {
-              try {
-                snapshot.pinyin = reading(row.char, row.pinyin_override || row.pinyin || '').pinyin;
-              } catch {
-                invalid.add(JSON.stringify([row.id, row.pinyin_override || row.pinyin]));
-                continue;
-              }
-            } else {
-              if (!row.definition_zh?.trim() && !row.definition_en?.trim()) {
-                missing.add(row.id);
-                continue;
-              }
-              const selected = parse(row.senses).find((sense) => sense.id === row.primary_sense_id);
-              const refs =
-                selected?.audio_refs === undefined ? null : normalizeAudioRefs(selected.audio_refs);
-              if (refs?.some((ref) => ref.headword !== row.word))
-                throw fail(400, '词条发音来源与当前单词不一致，请先核对');
-              Object.assign(snapshot, {
-                phonetic: refs?.[0]?.phonetic || row.phonetic || row.phonetic_uk || row.phonetic_us || null,
-                meaning_zh: row.definition_zh,
-                meaning_en: row.definition_en,
-                strict_case: +Boolean(row.strict_case),
-                audio_refs: refs,
-              });
+            if (!zh && !row.definition_zh?.trim() && !row.definition_en?.trim()) { missing.add(row.id); continue; }
+            let snapshot;
+            try { snapshot = wordTestSnapshot(row, data.language, row.pinyin_override || row.pinyin); }
+            catch (error) {
+              if (!zh) throw error;
+              invalid.add(JSON.stringify([row.id, row.pinyin_override || row.pinyin])); continue;
             }
             const key = JSON.stringify([row.id, snapshot.pinyin]);
             if (!items.has(key)) items.set(key, snapshot);
@@ -281,7 +252,7 @@ class WordTestsService {
   }
   answerReply(testId, itemId, actor) {
     const { test, item } = this.item(testId, itemId, actor);
-    return { id: item.id, child_id: test.child_id, item: publicItem(item), test: publicTest(test) };
+    return { id: item.id, child_id: test.child_id, item: publicItem(item), test: this.describeTest(test) };
   }
   answer(testId, itemId, data, actor) {
     const { test } = this.item(testId, itemId, actor);
@@ -339,6 +310,7 @@ class WordTestsService {
               completed ? now : null,
               testId,
             );
+          this.practice?.answered(testId, itemId, actor);
           return this.answerReply(testId, itemId, actor);
         },
         (id) => {
@@ -359,6 +331,7 @@ class WordTestsService {
         source.child_id,
         () => {
           if (source.status !== 'completed') throw fail(409, '请先完成本次测试');
+          if (source.practice && this.practice.active(source.child_id, source.language, source.skill)) throw fail(409, '请先完成这个技能已有的加练，再开始错题复测');
           const wrong = source.items.filter((item) => item.result === 'wrong');
           if (!wrong.length) throw fail(400, '没有错题，无需复测');
           const created = this.insert(
@@ -374,6 +347,7 @@ class WordTestsService {
             },
             wrong,
           );
+          if (source.practice) this.db.prepare('INSERT INTO word_practice_sessions(test_id) VALUES (?)').run(created.id);
           return this.get(created.id, actor);
         },
       ),

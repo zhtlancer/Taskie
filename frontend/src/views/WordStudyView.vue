@@ -11,7 +11,7 @@
             <button
               type="button"
               role="tab"
-              :disabled="busy || loading || refreshing || Boolean(active)"
+              :disabled="busy || practiceBusy || loading || refreshing || Boolean(active)"
               :aria-selected="language === 'zh'"
               class="min-h-11 min-w-11 px-3 py-1 rounded-lg text-xs font-black transition-all"
               :class="language === 'zh' ? 'bg-white dark:bg-slate-900 text-brand-600 dark:text-brand-300 shadow-xs' : 'text-slate-600 dark:text-slate-300'"
@@ -22,7 +22,7 @@
             <button
               type="button"
               role="tab"
-              :disabled="busy || loading || refreshing || Boolean(active)"
+              :disabled="busy || practiceBusy || loading || refreshing || Boolean(active)"
               :aria-selected="language === 'en'"
               class="min-h-11 min-w-11 px-3 py-1 rounded-lg text-xs font-black transition-all"
               :class="language === 'en' ? 'bg-white dark:bg-slate-900 text-brand-600 dark:text-brand-300 shadow-xs' : 'text-slate-600 dark:text-slate-300'"
@@ -87,6 +87,7 @@
           </div>
         </section>
       </template>
+      <WordPracticePanel v-if="calendar.ready" :child-id="childId" :language="language" :date="calendar.today" :disabled="busy || Boolean(active)" @busy="practiceBusy = $event" />
       <div v-if="calendar.ready" data-study-history class="space-y-2">
         <div v-if="historyLoading || historyError" :role="historyError ? 'alert' : 'status'" class="flex flex-wrap items-center justify-between gap-2 rounded-xl border p-3 text-xs" :class="historyError ? 'border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-200' : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'">
           <span>{{ historyLoading ? (hasHistory ? '正在更新学习记录，当前显示上次读取的数据。' : '正在读取学习记录…') : `${historyError}${hasHistory ? ' 当前显示上次读取的数据。' : ''}` }}</span>
@@ -268,6 +269,7 @@ import { getCharPinyin, speakHanzi } from '../utils/hanzi';
 import { currentRole, getToken } from '../utils/session';
 import { useAsyncScope } from '../composables/useAsyncScope';
 import PageState from '../components/ParentPageState.vue';
+import WordPracticePanel from '../components/WordPracticePanel.vue';
 import { loadLearningFont } from '../utils/learningFont';
 
 const route = useRoute(), router = useRouter(), childId = computed(() => route.params.id);
@@ -285,6 +287,7 @@ function showAllSkills() {
   router.replace({ query });
 }
 const loading = ref(true), busy = ref(false), error = ref(''), notice = ref('');
+const practiceBusy = ref(false);
 const hasOverview = ref(false), refreshing = ref(false), studyReadError = ref('');
 const hasHistory = ref(false), historyLoading = ref(false), historyError = ref('');
 const readOptions = { silentError: true, preserveError: true };

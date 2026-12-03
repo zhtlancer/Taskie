@@ -372,6 +372,7 @@ function close() {
 }
 async function navigateTo(target) {
   if (busy.value) return;
+  if (router.resolve(target).fullPath === router.currentRoute.value.fullPath) { emit('update:modelValue', false); return; }
   const current = capture(), word = form.value.word;
   const isCurrent = () => current() && word === form.value.word;
   navigationError.value = ''; navigating.value = true;

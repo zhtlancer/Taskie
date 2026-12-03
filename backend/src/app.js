@@ -101,6 +101,8 @@ function buildApp(opts = {}) {
   const timeStatsService = new TimeStatsService(db);
   const wordStudyService = new WordStudyService(db, rewardsService);
   const wordEntryLearningService = new (require('./services/word-entry-learning.service'))(db, charactersService, englishWordsService, wordStudyService);
+  const wordPracticeService = new (require('./services/word-practice.service'))(db, wordTestsService, wordEntryLearningService, wordStudyService);
+  wordTestsService.practice = wordPracticeService;
   wordTestsService.learning = new (require('./services/word-test-learning.service'))(db, wordTestsService, charactersService, wordStudyService);
   wordTestsService.learning.entries = wordEntryLearningService;
   tasksService.wordStudyService = wordStudyService;
@@ -136,6 +138,7 @@ function buildApp(opts = {}) {
     englishWordsService,
     wordBooksService,
     wordTestsService,
+    wordPracticeService,
     dictionaryService,
     redemptionsService,
     periodsService,
@@ -257,6 +260,7 @@ function buildApp(opts = {}) {
   fastify.register(charactersRoutes, { prefix: '/api/characters', charactersService });
   fastify.register(require('./routes/word-books.routes'), { prefix: '/api/word-books', wordBooksService });
   fastify.register(require('./routes/word-tests.routes'), { prefix: '/api/word-tests', wordTestsService });
+  fastify.register(require('./routes/word-practice.routes'), { prefix: '/api', wordPracticeService });
   fastify.register(englishWordsRoutes, { prefix: '/api/english-words', englishWordsService, dictionaryService });
   fastify.register(dictionaryRoutes, { prefix: '/api/dictionary', dictionaryService });
   fastify.register(redemptionsRoutes, { prefix: '/api', redemptionsService });

@@ -75,13 +75,16 @@ async function main() {
     englishWordsService: words,
     wordTestsService: tests,
   } = c.app.services;
-  for (const [width, theme] of [
+  const scenarios = [
     [320, 'light'],
     [390, 'dark'],
     [820, 'light'],
     [1024, 'dark'],
     [1180, 'light'],
-  ]) {
+  ];
+  const selected = process.env.WORD_TEST_WIDTH ? scenarios.filter(([width]) => width === Number(process.env.WORD_TEST_WIDTH)) : scenarios;
+  assert.ok(selected.length, 'WORD_TEST_WIDTH must name a configured viewport');
+  for (const [width, theme] of selected) {
     const child = children.createChild({ name: `自测-${width}` }),
       other = children.createChild({ name: `其他-${width}` });
     const a = books.create({ child_id: child.id, language: 'zh', name: '课内词本', source: '学校' }, parent),

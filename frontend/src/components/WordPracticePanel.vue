@@ -1,0 +1,135 @@
+<template>
+  <section id="today-practice" ref="panel" tabindex="-1" data-practice-queue class="rounded-2xl border border-violet-200 dark:border-violet-800 bg-white dark:bg-slate-900 p-4 space-y-4 [overflow-wrap:anywhere]">
+    <header class="flex flex-wrap items-center justify-between gap-3">
+      <div><h2 class="font-black">今日加练 · {{ language === 'en' ? '英语单词' : '语文字词' }}</h2>
+        <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">先收集，后集中练习；不改变今日必做和连续打卡。</p></div>
+      <button type="button" :disabled="disabled || writing" class="ui-button-primary" @click="lookupOpen = true">查字 / 查词并收集</button>
+    </header>
+    <p v-if="loading" role="status" class="text-xs text-slate-500 dark:text-slate-400">{{ data ? '正在更新加练清单，暂时不能操作。' : '正在读取加练清单…' }}</p>
+    <div v-if="readError" class="space-y-2"><p role="alert" class="text-sm text-rose-600 dark:text-rose-300">{{ readError }}{{ data ? ' 当前保留上次读取的数据。' : '' }}</p>
+      <button type="button" :disabled="loading || writing" class="ui-button-secondary" @click="load">重新读取加练</button></div>
+    <p v-if="actionError" role="alert" class="text-sm text-rose-600 dark:text-rose-300">{{ actionError }}</p>
+    <template v-if="data">
+      <p class="text-sm">{{ data.date }} · 待练 {{ data.items.filter(item => item.status === 'pending').length }} 项 · 练习中 {{ data.items.filter(item => item.status === 'in_progress').length }} 项 · 已确认 {{ data.items.filter(item => item.status === 'completed').length }} 项</p>
+      <p v-if="carryCount" class="text-xs text-amber-700 dark:text-amber-300">包含此前收集但未练完的 {{ carryCount }} 项，仍可继续，不计为昨日必做未完成。</p>
+      <p v-if="!data.items.length && !data.sessions.length" class="text-sm text-slate-500 dark:text-slate-400">还没有收集字词。查询已收录词条后，点“加入今日加练”，可以一次收集多个字词。</p>
+      <div v-for="skill in visibleSkills" :key="skill" class="space-y-3 rounded-xl border border-slate-200 dark:border-slate-700 p-3" :data-practice-skill="skill">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h3 class="font-bold">{{ skillName(skill) }}</h3>
+          <button v-if="pending(skill).length || ongoing(skill)" type="button" :disabled="blocked" class="ui-button-primary" @click="begin(skill)">
+            {{ ongoing(skill) ? `继续${skillName(skill)}加练` : `开始${skillName(skill)}加练（${pending(skill).length}）` }}
+          </button>
+        </div>
+        <ul class="space-y-2">
+          <li v-for="item in data.items.filter(item => item.skill === skill)" :key="item.id" class="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 dark:bg-slate-800 p-2 text-sm" :data-practice-item="item.id">
+            <span class="min-w-0">{{ item.text }} · {{ { pending:'待练', in_progress:'练习中', completed:'已确认' }[item.status] }}{{ item.result ? item.result === 'correct' ? ' · 写对 / 认对' : ' · 还需练习' : '' }}</span>
+            <div class="flex flex-wrap gap-2">
+              <router-link :to="{ path:`/child/${childId}/characters`, query:{ lang:language, entry:item.character_id || item.english_word_id } }" class="ui-button-secondary" :aria-label="`查看${item.text}详情`">详情</router-link>
+              <button type="button" :disabled="blocked" class="ui-button-secondary" :aria-label="`增加${item.text}的加练技能`" @click="addSkills(item)">增加技能</button>
+              <button v-if="item.status === 'pending'" type="button" :disabled="blocked" class="ui-button-secondary" :aria-label="`移除${item.text}的${skillName(skill)}加练`" @click="removeItem(item)">移除</button>
+            </div>
+          </li>
+        </ul>
+        <p v-if="!data.items.some(item => item.skill === skill)" class="text-xs text-slate-500 dark:text-slate-400">尚未收集{{ skillName(skill) }}内容。</p>
+        <details v-if="data.sessions.some(session => session.skill === skill && session.status === 'completed')">
+          <summary class="min-h-11 py-3 text-xs cursor-pointer text-slate-500 dark:text-slate-400">今日已完成记录与积分</summary>
+          <router-link v-for="session in data.sessions.filter(session => session.skill === skill && session.status === 'completed')" :key="session.id"
+            :to="testLocation(session.id)" class="flex min-h-11 items-center text-sm text-brand-600 dark:text-brand-300">{{ session.title }} · {{ session.answered_count }} 项 · +{{ session.points }} 分 →</router-link>
+        </details>
+      </div>
+      <p class="text-xs text-slate-500 dark:text-slate-400">已开始的题目保留快照和结果。调整待练技能可先移除该项，再在查询中选择技能加入；完成一组后，新收集的字词可另开一组。</p>
+    </template>
+    <WordLookupModal v-model="lookupOpen" :child-id="childId" />
+    <WordPracticeFormModal v-if="startSkill || collectEntry" :key="collectEntry?.id || startSkill" :child-id="childId" :language="language" :skill="startSkill" :entry="collectEntry || undefined" @close="closeForm" @busy="modalBusy = $event" @saved="formSaved" />
+  </section>
+</template>
+<script setup>
+import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
+import { useRouter, useRoute } from 'vue-router';
+import { useAsyncScope } from '../composables/useAsyncScope';
+import WordLookupModal from './WordLookupModal.vue';
+import WordPracticeFormModal from './WordPracticeFormModal.vue';
+import api from '../api/client';
+import { getDataGeneration, getToken } from '../utils/session';
+const props = defineProps({ childId:String, language:String, date:String, disabled:Boolean });
+const emit = defineEmits(['busy']);
+const router = useRouter();
+const route = useRoute(), panel = ref(null);
+let focusedPath = '';
+const data = ref(null), loading = ref(false), readError = ref(''), actionError = ref('');
+const writing = ref(false), modalBusy = ref(false), lookupOpen = ref(false), startSkill = ref('');
+const collectEntry = ref(null);
+const blocked = computed(() => props.disabled || writing.value || modalBusy.value || loading.value || Boolean(readError.value));
+const carryCount = computed(() => data.value?.items.filter(item => item.status !== 'completed' && item.queued_date < data.value.date).length || 0);
+const visibleSkills = computed(() => ['recognize','write'].filter(skill => data.value?.items.some(item => item.skill === skill) || data.value?.sessions.some(session => session.skill === skill)));
+const skillName = skill => skill === 'recognize' ? '认读' : props.language === 'en' ? '默写' : '书写';
+const pending = skill => data.value?.items.filter(item => item.skill === skill && item.status === 'pending') || [];
+const ongoing = skill => data.value?.sessions.find(session => session.skill === skill && session.status === 'in_progress');
+const testLocation = id => ({ path:`/child/${props.childId}/word-test`, query:{ language:props.language, test:id } });
+let serial = 0, controller;
+const { capture } = useAsyncScope(() => [props.childId, props.language], () => {
+  serial++; controller?.abort(); data.value = null; readError.value = ''; actionError.value = '';
+  loading.value = false; writing.value = false; modalBusy.value = false; lookupOpen.value = false; startSkill.value = '';
+  collectEntry.value = null;
+});
+async function load() {
+  const current = capture(), request = ++serial;
+  controller?.abort();
+  if (!props.childId || !getToken()) { data.value = null; loading.value = false; readError.value = '请先登录后读取加练清单'; return; }
+  controller = new AbortController(); loading.value = true; readError.value = '';
+  try {
+    const result = await api.getWordPractice(props.childId, props.language, controller.signal, { silentError:true, preserveError:true });
+    if (current() && request === serial) data.value = result;
+  } catch (err) { if (current() && request === serial) readError.value = err?.message || String(err); }
+  finally { if (current() && request === serial) loading.value = false; }
+}
+async function removeItem(item) {
+  if (blocked.value) return;
+  const current = capture(); writing.value = true; actionError.value = '';
+  try {
+    await api.removeWordPractice(props.childId, item.id, { silentError:true, preserveError:true, headers:{ 'X-Taskie-Data-Generation':getDataGeneration() } });
+    if (current()) await load();
+  } catch (err) { if (current()) actionError.value = err?.message || String(err); }
+  finally { if (current()) writing.value = false; }
+}
+async function started(test) {
+  startSkill.value = ''; const current = capture(); writing.value = true;
+  try { await router.push(testLocation(test.id)); }
+  catch { if (current()) actionError.value = '练习已创建，请重新读取清单后继续'; }
+  finally { if (current()) writing.value = false; }
+}
+function closeForm() { startSkill.value = ''; collectEntry.value = null; }
+function formSaved(result) { if (collectEntry.value) { closeForm(); load(); } else started(result); }
+function addSkills(item) {
+  if (blocked.value) return;
+  collectEntry.value = { id:item.character_id || item.english_word_id, categories:item.categories,
+    [props.language === 'zh' ? 'char' : 'word']:item.text };
+}
+function begin(skill) {
+  if (blocked.value) return;
+  const active = ongoing(skill);
+  if (active) started(active); else startSkill.value = skill;
+}
+const changed = event => { if (!event.detail || (event.detail.childId === props.childId && event.detail.language === props.language)) load(); };
+const resume = () => { if (!document.hidden) load(); };
+watch(() => [props.childId, props.language, props.date], load, { immediate:true });
+watch(() => [route.fullPath, data.value, loading.value, panel.value], async () => {
+  if (!route.hash) focusedPath = '';
+  if (route.hash !== '#today-practice' || focusedPath === route.fullPath || !data.value || loading.value || lookupOpen.value || startSkill.value || collectEntry.value) return;
+  const current = capture(), path = route.fullPath;
+  await nextTick();
+  if (current() && route.fullPath === path && !document.querySelector('[role="dialog"]')) {
+    focusedPath = path; panel.value?.focus();
+  }
+}, { flush:'post' });
+watch(() => writing.value || modalBusy.value, value => emit('busy', value));
+onMounted(() => {
+  window.addEventListener('taskie:word-practice-changed', changed); window.addEventListener('taskie:session-changed', load);
+  window.addEventListener('taskie:data-restored', load); window.addEventListener('pageshow', resume); document.addEventListener('visibilitychange', resume);
+});
+onBeforeUnmount(() => {
+  serial++; controller?.abort(); emit('busy', false);
+  window.removeEventListener('taskie:word-practice-changed', changed); window.removeEventListener('taskie:session-changed', load);
+  window.removeEventListener('taskie:data-restored', load); window.removeEventListener('pageshow', resume); document.removeEventListener('visibilitychange', resume);
+});
+</script>

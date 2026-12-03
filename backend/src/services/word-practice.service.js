@@ -1,0 +1,131 @@
+const { generateId } = require('../utils/crypto');
+const { getTodayDate } = require('../utils/date');
+const { formSubmission } = require('../utils/form-submission');
+const { wordTestSnapshot } = require('../utils/word-test-snapshot');
+const { recordWordMemory } = require('../utils/word-memory');
+const fail = (status, message) => ({ status, message });
+
+class WordPracticeService {
+  constructor(db, tests, entries, study) { Object.assign(this, { db, tests, entries, study }); }
+  scope(childId, language, actor) {
+    this.tests.child(childId, actor);
+    if (!['zh', 'en'].includes(language)) throw fail(400, '请选择有效的练习语言');
+  }
+  overview(childId, language, actor) {
+    this.scope(childId, language, actor);
+    const date = getTodayDate();
+    const items = this.db.prepare(`SELECT q.*, COALESCE(c.char, w.word) text, COALESCE(c.categories, w.categories) categories,
+      t.status, i.result, s.completed_at FROM word_practice_queue q
+      LEFT JOIN characters c ON c.id = q.character_id LEFT JOIN english_words w ON w.id = q.english_word_id
+      LEFT JOIN word_tests t ON t.id = q.test_id LEFT JOIN word_practice_sessions s ON s.test_id = q.test_id
+      LEFT JOIN word_test_items i ON i.test_id = q.test_id AND i.source_id = COALESCE(q.character_id, q.english_word_id)
+      WHERE q.child_id = ? AND q.language = ? AND (q.test_id IS NULL OR t.status = 'in_progress' OR s.earned_date = ?)
+      ORDER BY q.created_at, q.rowid`).all(childId, language, date)
+      .map(row => ({ ...row, categories: JSON.parse(row.categories), status: row.test_id ? row.result ? 'completed' : 'in_progress' : 'pending' }));
+    const sessions = this.db.prepare(`SELECT t.id, t.skill, t.title, t.status, t.mode, t.audio_accent, t.total_count, t.answered_count,
+      s.points, s.earned_date FROM word_practice_sessions s JOIN word_tests t ON t.id = s.test_id
+      WHERE t.child_id = ? AND t.language = ? AND (t.status = 'in_progress' OR s.earned_date = ?) ORDER BY t.created_at DESC, t.rowid DESC`)
+      .all(childId, language, date);
+    return { date, language, items, sessions };
+  }
+  add(childId, language, entryId, data, actor) {
+    this.scope(childId, language, actor);
+    if (!Array.isArray(data.skills) || !data.skills.length || data.skills.some(skill => !['recognize', 'write'].includes(skill))) throw fail(400, '请选择需要加练的技能');
+    const skills = ['recognize', 'write'].filter(skill => data.skills.includes(skill));
+    if (typeof data.request_id !== 'string') throw fail(400, '缺少加练请求标识');
+    const body = { request_id: data.request_id, language, entry_id: entryId, skills, ...(data.expected_text !== undefined ? { expected_text:data.expected_text } : {}) };
+    return this.db.transaction(() => formSubmission(this.db, { body, user: actor }, 'word-practice-add', childId, () => {
+      const entry = this.entries.entry(entryId, language);
+      if (!entry) throw fail(404, '词条已被移除，请重新查询');
+      if (entry.child_id !== childId) throw fail(403, '不能加入其他孩子的词条');
+      if (data.expected_text !== undefined && data.expected_text !== (entry.char || entry.word)) throw fail(409, '词条内容已变化，请重新查询后加入');
+      const col = language === 'zh' ? 'character_id' : 'english_word_id', today = getTodayDate();
+      let first;
+      for (const skill of skills) {
+        let row = this.db.prepare(`SELECT q.id FROM word_practice_queue q LEFT JOIN word_tests t ON t.id = q.test_id
+          LEFT JOIN word_practice_sessions s ON s.test_id = q.test_id WHERE q.child_id = ? AND q.${col} = ? AND q.skill = ?
+          AND (q.test_id IS NULL OR t.status = 'in_progress' OR s.earned_date = ? OR q.queued_date = ?) ORDER BY q.created_at LIMIT 1`)
+          .get(childId, entryId, skill, today, today);
+        if (!row) {
+          if (this.db.prepare("SELECT COUNT(*) n FROM word_practice_queue WHERE child_id = ? AND language = ? AND test_id IS NULL").get(childId, language).n >= 400) throw fail(400, '待练清单已满，请先完成或整理已有字词');
+          row = { id: generateId() };
+          this.db.prepare(`INSERT INTO word_practice_queue(id,child_id,language,character_id,english_word_id,skill,queued_date,created_at)
+            VALUES (?,?,?,?,?,?,?,?)`).run(row.id, childId, language, language === 'zh' ? entryId : null, language === 'en' ? entryId : null, skill, today, new Date().toISOString());
+        }
+        first ||= row.id;
+      }
+      return { id: first, child_id: childId };
+    }, id => {
+      const row = this.db.prepare('SELECT id,child_id FROM word_practice_queue WHERE id = ?').get(id);
+      return row || null;
+    }))();
+  }
+  remove(childId, id, actor) {
+    this.tests.child(childId, actor);
+    const row = this.db.prepare('SELECT * FROM word_practice_queue WHERE id = ?').get(id);
+    if (!row) return { removed: true };
+    if (row.child_id !== childId) throw fail(403, '不能移除其他孩子的加练');
+    if (row.test_id) throw fail(409, '已开始的练习需要保留，请继续完成');
+    this.db.prepare('DELETE FROM word_practice_queue WHERE id = ?').run(id);
+    return { removed: true };
+  }
+  active(childId, language, skill) {
+    return this.db.prepare(`SELECT t.id FROM word_practice_sessions s JOIN word_tests t ON t.id = s.test_id
+      WHERE t.child_id = ? AND t.language = ? AND t.skill = ? AND t.status = 'in_progress'`).get(childId, language, skill);
+  }
+  start(childId, language, data, actor) {
+    this.scope(childId, language, actor);
+    const { skill } = data, mode = data.mode || 'self', accent = data.audio_accent || 'uk';
+    if (!['recognize', 'write'].includes(skill) || !['self', 'parent_dictation'].includes(mode) || !['uk', 'us'].includes(accent) ||
+      (mode === 'parent_dictation' && (language !== 'en' || skill !== 'write'))) throw fail(400, '加练技能或方式无效');
+    return this.db.transaction(() => this.tests.submission('word-practice-start', { request_id: data.request_id, language, skill, mode, audio_accent: accent }, actor, childId, () => {
+      const existing = this.active(childId, language, skill);
+      if (existing) return this.tests.get(existing.id, actor);
+      const rows = this.db.prepare(`SELECT * FROM word_practice_queue WHERE child_id = ? AND language = ? AND skill = ? AND test_id IS NULL ORDER BY created_at, rowid LIMIT 200`).all(childId, language, skill);
+      if (!rows.length) throw fail(400, '没有待练字词，请先从查询中加入');
+      const snapshots = rows.map(row => {
+        const entry = this.entries.entry(row.character_id || row.english_word_id, language);
+        if (!entry || entry.child_id !== childId) throw fail(409, '词条已变化，请重新读取清单');
+        try { return wordTestSnapshot(entry, language); }
+        catch (error) { throw fail(400, `「${entry.char || entry.word}」暂不能练习，请打开详情核对拼音、释义或发音。${error.message || ''}`); }
+      });
+      const test = this.tests.insert({ child_id: childId, language, skill, mode, audio_accent: accent, books: [], scope_filter: 'all',
+        order_mode: 'ordered', title: `今日加练 · ${language === 'zh' ? '语文字词' : '英语单词'}${skill === 'recognize' ? '认读' : language === 'zh' ? '书写' : '默写'}`, created_by: actor.role }, snapshots);
+      this.db.prepare('INSERT INTO word_practice_sessions(test_id) VALUES (?)').run(test.id);
+      const link = this.db.prepare('UPDATE word_practice_queue SET test_id = ? WHERE id = ?');
+      for (const row of rows) link.run(test.id, row.id);
+      return this.tests.get(test.id, actor);
+    }))();
+  }
+  answered(testId, itemId, actor) {
+    const session = this.db.prepare('SELECT * FROM word_practice_sessions WHERE test_id = ?').get(testId);
+    if (!session) return;
+    const { test, item } = this.tests.item(testId, itemId, actor), today = getTodayDate();
+    // Freeze the required list before changing any memory state.
+    this.study.ensureScheduled(test.child_id);
+    const day = this.db.prepare('SELECT * FROM word_study_days WHERE child_id = ? AND language = ? AND skill = ? AND date = ?').get(test.child_id, test.language, test.skill, today);
+    const entry = this.entries.entry(item.character_id || item.english_word_id, test.language);
+    if (entry && entry.child_id === test.child_id && (entry.char || entry.word) === item.text) {
+      const col = test.language === 'zh' ? 'character_id' : 'english_word_id';
+      const state = this.db.prepare(`SELECT next_due_date,last_review_date FROM word_study_states WHERE ${col} = ? AND skill = ?`).get(entry.id, test.skill);
+      const reserved = day && this.db.prepare(`SELECT 1 FROM word_study_items i JOIN word_study_batches b ON b.id=i.batch_id WHERE b.day_id=? AND i.${col}=?`).get(day.id, entry.id);
+      if (day && !test.parent_test_id && state?.last_review_date !== today && !reserved &&
+          this.study.pool(day, today, day.created_at).scope_items.some(row => row.id === entry.id)) {
+        this.db.prepare('UPDATE word_practice_sessions SET eligible_date=? WHERE test_id=?').run(today, testId);
+      }
+      const result = test.mode === 'parent_dictation' ? item.grade === 'fluent' ? 'good' : item.grade === 'unknown' ? 'again' : 'hinted' : item.result === 'correct' ? 'good' : 'again';
+      recordWordMemory(this.db, { ...item, child_id: test.child_id, language: test.language, skill: test.skill,
+        is_early: Boolean(state && state.next_due_date > today) }, result, today, true);
+    }
+    if (test.status !== 'completed' || session.completed_at) return;
+    const eligibleDate = this.db.prepare('SELECT eligible_date FROM word_practice_sessions WHERE test_id=?').get(testId).eligible_date;
+    const points = day && !test.parent_test_id && eligibleDate === today && this.study.describeDay(day.id).base_done && this.study.extraRewardCount(day.id) < day.extra_reward_limit ? day.extra_points : 0;
+    const now = new Date().toISOString(), logId = generateId();
+    this.db.prepare('INSERT INTO point_logs(id,child_id,points,earned_at,activity_date,activity_title) VALUES (?,?,?,?,?,?)')
+      .run(logId, test.child_id, points, now, today, test.title);
+    this.db.prepare('UPDATE word_practice_sessions SET points=?,earned_date=?,completed_at=?,reward_day_id=?,point_log_id=? WHERE test_id=?')
+      .run(points, today, test.completed_at, day?.id || null, logId, testId);
+    this.study.rewardsService?.checkAndUnlockBadges(test.child_id);
+  }
+}
+module.exports = WordPracticeService;

@@ -6,7 +6,7 @@ const { cancelPendingSkips } = require('../utils/skips');
 const { scopeConfig, currentBookScope, frozenBookScope, bookIds } = require('../utils/word-study-scope');
 
 const LANGUAGES = ['zh', 'en'];
-const INTERVALS = [1, 3, 7, 14, 30];
+const { recordWordMemory, INTERVALS } = require('../utils/word-memory');
 const fail = (status, message) => ({ status, message });
 const parseList = value => {
   if (Array.isArray(value)) return value;
@@ -382,7 +382,7 @@ class WordStudyService {
       remaining_early: remainingEarly,
       excluded_no_definition: pool.excluded_no_definition,
       excluded_invalid_pinyin: pool.excluded_invalid_pinyin,
-      extra_rewarded: batches.filter(batch => batch.is_extra && batch.points > 0).length
+      extra_rewarded: this.extraRewardCount(id)
     };
   }
 
@@ -440,6 +440,12 @@ class WordStudyService {
     return this.describeDay(id);
   }
 
+  extraRewardCount(dayId) {
+    const batches = this.db.prepare('SELECT COUNT(*) n FROM word_study_batches WHERE day_id = ? AND is_extra = 1 AND points > 0').get(dayId).n;
+    const collected = this.db.prepare('SELECT COUNT(*) n FROM word_practice_sessions WHERE reward_day_id = ? AND points > 0').get(dayId).n;
+    return batches + collected;
+  }
+
   grade(itemId, { result, request_id: requestId }, role) {
     if (!['good', 'hinted', 'again'].includes(result)) throw fail(400, '练习结果无效');
     if (typeof requestId !== 'string' || !/^[\w-]{8,80}$/.test(requestId)) throw fail(400, '请求标识无效');
@@ -484,43 +490,12 @@ class WordStudyService {
       }
 
       this.db.prepare('UPDATE word_study_items SET result = ?, completed_at = ? WHERE id = ?').run(result, now, itemId);
-      if (targetId) {
-        const state = this.db.prepare(`SELECT * FROM word_study_states WHERE ${targetCol} = ? AND skill = ?`).get(targetId, day.skill);
-        if (item.is_early && result === 'good' && state) {
-          this.db.prepare('UPDATE word_study_states SET last_review_date = ? WHERE id = ?').run(today, state.id);
-        } else if (state?.last_review_date !== today) {
-          const stage = result === 'good'
-            ? (state ? Math.min(state.stage + 1, INTERVALS.length - 1) : 0)
-            : result === 'again' ? 0 : (state?.stage || 0);
-          const due = shiftDate(today, result === 'good' ? INTERVALS[stage] : 1);
-          this.db.prepare(`
-            INSERT INTO word_study_states
-              (id, child_id, language, character_id, english_word_id, skill, stage, next_due_date, last_review_date, failures)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(${targetCol}, skill) DO UPDATE SET
-              stage = excluded.stage,
-              next_due_date = excluded.next_due_date,
-              last_review_date = excluded.last_review_date,
-              failures = excluded.failures
-          `).run(
-            state?.id || generateId(),
-            day.child_id,
-            day.language || 'zh',
-            item.character_id || null,
-            item.english_word_id || null,
-            day.skill,
-            stage,
-            due,
-            today,
-            (state?.failures || 0) + (result === 'again' ? 1 : 0)
-          );
-        }
-      }
+      recordWordMemory(this.db, { ...item, child_id: day.child_id, language: day.language, skill: day.skill }, result, today);
 
       const unfinished = this.db.prepare('SELECT 1 FROM word_study_items WHERE batch_id = ? AND result IS NULL').get(item.batch_id);
       if (unfinished) return;
       if (item.is_extra) {
-        const paid = this.db.prepare('SELECT COUNT(*) AS n FROM word_study_batches WHERE day_id = ? AND is_extra = 1 AND points > 0').get(day.id).n;
+        const paid = this.extraRewardCount(day.id);
         pointsEarned = paid < day.extra_reward_limit ? day.extra_points : 0;
       } else {
         pointsEarned = day.points;

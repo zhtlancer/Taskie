@@ -78,6 +78,7 @@
     "test:browser:word-test-spelling": "node scripts/smoke-word-test-spelling.cjs",
     "test:browser:word-books-webkit": "node scripts/smoke-word-books-webkit.cjs",
     "test:docker-word-books": "node scripts/smoke-docker-word-books.cjs",
-    "test:browser:lookup-learning": "node scripts/smoke-lookup-learning.cjs"
+    "test:browser:lookup-learning": "node scripts/smoke-lookup-learning.cjs",
+    "test:browser:word-practice": "node scripts/smoke-word-practice.cjs"
   }
 }

@@ -208,6 +208,7 @@ const characterStore = useCharacterStore();
 const router = useRouter();
 async function navigateTo(target) {
   if (busy.value) return;
+  if (router.resolve(target).fullPath === router.currentRoute.value.fullPath) { isOpen.value = false; return; }
   const serial = submitSerial, child = props.childId, text = entry.value;
   const current = () => alive && isOpen.value && serial === submitSerial && child === props.childId && text === entry.value;
   navigating.value = true; clearToast();

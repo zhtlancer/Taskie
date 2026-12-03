@@ -53,6 +53,8 @@ function validateWordTests(db) {
   const tests = db.prepare('SELECT * FROM word_tests').all(),
     byId = new Map(tests.map((test) => [test.id, test]));
   for (const test of tests) {
+    const collected = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='word_practice_sessions'").get() &&
+      db.prepare('SELECT 1 FROM word_practice_sessions WHERE test_id=?').get(test.id);
     const ids = JSON.parse(test.book_ids_json),
       names = JSON.parse(test.book_names_json);
     if (
@@ -68,7 +70,7 @@ function validateWordTests(db) {
       Array.from(test.title).length > 200 ||
       !validDate(test.created_at) ||
       !Array.isArray(ids) ||
-      !ids.length ||
+      (!ids.length && !collected) ||
       ids.length > 200 ||
       new Set(ids).size !== ids.length ||
       ids.some((id) => typeof id !== 'string' || !id || id.length > 100) ||
@@ -123,7 +125,7 @@ function validateWordTests(db) {
         !item.source_id ||
         item.source_id.length > 100 ||
         !Array.isArray(sources) ||
-        !sources.length ||
+        (!sources.length && !collected) ||
         sources.length > ids.length ||
         new Set(sources.map((source) => source.id)).size !== sources.length ||
         sources.some((source) => !ids.includes(source.id) || source.name !== names[ids.indexOf(source.id)])

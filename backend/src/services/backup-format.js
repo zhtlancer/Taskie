@@ -13,5 +13,6 @@ TABLES.push('word_import_receipts');
 TABLES.push('word_study_day_scope_items');
 TABLES.push('word_tests', 'word_test_items');
 TABLES.push('task_failures');
+TABLES.push('word_practice_sessions', 'word_practice_queue');
 
 module.exports = { REQUIRED_TABLES, PERIOD_TABLES, SCHEDULE_TABLES, STUDY_TABLES, HOMEWORK_TABLES, TABLES };

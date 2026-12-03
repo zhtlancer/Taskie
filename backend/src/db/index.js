@@ -114,7 +114,7 @@ let globalDb = null;
 
 // The newest database version this code knows. A rollback must not run an older image on a data
 // directory that a newer one already upgraded: refuse to start instead of misreading it.
-const SCHEMA_VERSION = 49;
+const SCHEMA_VERSION = 50;
 
 function initDb(db) {
   const found = db.pragma('user_version', { simple: true });
@@ -863,6 +863,9 @@ function initDb(db) {
       db.pragma('user_version = 49');
     })();
   }
+  // v50: durable collected-practice queues and settlement ledgers (new tables in schema.sql).
+  if (db.pragma('user_version', { simple: true }) < 50) db.pragma('user_version = 50');
+  require('./word-practice-constraints').validateWordPractice(db);
   require('./homework-content').validateHomeworkContent(db);
   require('./task-failure-constraints').validateTaskFailures(db);
   // Run on every startup and on the restore worker's candidate, even for current-schema data.

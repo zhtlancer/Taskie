@@ -150,7 +150,7 @@
               {{ activeTest.correct_count }} 题
             </p>
             <p class="text-xs text-slate-500 dark:text-slate-400 [overflow-wrap:anywhere]">
-              词本快照：{{ activeTest.book_names.join('、') }} · 开始于
+              {{ activeTest.practice ? '今日加练快照' : `词本快照：${activeTest.book_names.join('、')}` }} · 开始于
               {{ formatTime(activeTest.created_at) }}
             </p>
             <p
@@ -163,6 +163,11 @@
             <button type="button" :disabled="busy" class="ui-button-secondary" @click="() => loadDetail()">
               读取保存状态
             </button>
+            <template v-if="activeTest.practice">
+              <p class="text-xs text-slate-500 dark:text-slate-400">本场实际答题会更新复习进度，不抵扣今日必做。已删除或改名的词条只保留本场结果，不更新原词条进度。</p>
+              <p v-if="activeTest.parent_test_id" class="text-xs text-slate-500 dark:text-slate-400">错题复测继续记录进度，不重复发放本组奖励。</p>
+              <router-link :to="{ path:`/child/${childId}/word-study`, query:{ language }, hash:'#today-practice' }" class="ui-button-secondary">返回今日加练清单 →</router-link>
+            </template>
             <p v-if="detailError" role="alert" class="text-xs text-amber-700 dark:text-amber-300">
               {{ detailError }} 当前保留上次读取的题目。
             </p>
@@ -222,6 +227,7 @@
             aria-label="自测结果"
           >
             <h2 class="text-lg font-black">自测已完成 · {{ accuracy }}%</h2>
+            <p v-if="activeTest.practice" role="status" class="text-sm text-emerald-700 dark:text-emerald-300">今日加练已完成 · +{{ activeTest.practice.points }} 分 · 按实际完成日期结算，不改变必做状态。</p>
             <p class="text-sm">
               共 {{ activeTest.total_count }} 题，{{ parentDictation ? '独立写对' : '正确' }} {{ activeTest.correct_count }} 题，需复习
               {{ wrongItems.length }} 题。
@@ -811,7 +817,7 @@ async function answer(result) {
       if (!matches()) return;
     }
     if (activeTest.value.status === 'completed') {
-      notice.value = '本场自测已完成。';
+      notice.value = activeTest.value.practice ? `今日加练已完成，获得 ${activeTest.value.practice.points} 分。` : '本场自测已完成。';
       notifyWordBooks(childId.value, language.value);
       loadHistory(true);
     }

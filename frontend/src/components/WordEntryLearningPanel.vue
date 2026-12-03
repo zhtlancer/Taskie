@@ -36,13 +36,16 @@
       </div>
       <p v-if="notice" role="status" class="text-sm font-bold text-emerald-700 dark:text-emerald-300">{{ notice }}</p>
       <div class="flex flex-wrap gap-2">
+        <button type="button" :disabled="!canEdit" class="ui-button-primary" @click="action = 'practice'">加入今日加练</button>
         <button type="button" :disabled="!canEdit" class="ui-button-secondary" @click="action = 'categories'">修改要求</button>
         <button type="button" :disabled="!canEdit" class="ui-button-primary" @click="action = 'relearn'">需要重新学习</button>
         <button type="button" :disabled="!canEdit" class="ui-button-secondary" @click="$emit('navigate', { path: `/child/${childId}/characters`, query: { lang: language, entry: entry.id } })">打开词条详情</button>
         <button type="button" :disabled="loading" class="ui-button-secondary" @click="load">重新读取学习状态</button>
       </div>
     </div>
-    <WordEntryLearningModal v-if="action && entry" :key="`${entry.id}:${action}`" :entry="entry" :action="action" @close="action = ''" @busy="$emit('busy', $event)" @saved="saved" />
+    <button v-if="practiceAdded" type="button" :disabled="!canEdit" class="ui-button-secondary" @click="$emit('navigate', { path:`/child/${childId}/word-study`, query:{ language }, hash:'#today-practice' })">查看今日加练 →</button>
+    <WordPracticeFormModal v-if="action === 'practice' && entry" :child-id="childId" :language="language" :entry="entry" @close="action = ''" @busy="$emit('busy', $event)" @saved="practiceSaved" />
+    <WordEntryLearningModal v-else-if="action && entry" :key="`${entry.id}:${action}`" :entry="entry" :action="action" @close="action = ''" @busy="$emit('busy', $event)" @saved="saved" />
   </section>
 </template>
 
@@ -51,6 +54,7 @@ import { ref, computed, watch } from 'vue';
 import api from '../api/client';
 import WordBookTags from './WordBookTags.vue';
 import WordEntryLearningModal from './WordEntryLearningModal.vue';
+import WordPracticeFormModal from './WordPracticeFormModal.vue';
 import { CATEGORIES } from '../utils/wordBook';
 import { ENGLISH_CATEGORIES } from '../utils/englishWord';
 import { useAsyncScope } from '../composables/useAsyncScope';
@@ -59,12 +63,14 @@ import { currentRole } from '../utils/session';
 const props = defineProps({ childId: String, language: String, text: String, refresh: Number });
 const emit = defineEmits(['resolved', 'busy', 'saved', 'navigate']);
 const entry = ref(null), loading = ref(false), error = ref(''), action = ref(''), notice = ref('');
+const practiceAdded = ref(false);
 const role = ref(currentRole());
 const canEdit = computed(() => Boolean(entry.value) && !loading.value && !error.value);
 let controller, serial = 0;
 const { capture } = useAsyncScope(() => [props.childId, props.language, props.text], () => {
   controller?.abort(); serial++; action.value = ''; entry.value = null; notice.value = ''; error.value = ''; loading.value = false;
   role.value = currentRole(); emit('resolved', null, false);
+  practiceAdded.value = false;
 });
 const category = key => (props.language === 'zh' ? CATEGORIES : ENGLISH_CATEGORIES).find(row => row.key === key);
 const skillLabel = skill => skill === 'recognize' ? '认读' : props.language === 'zh' ? '书写' : '默写';
@@ -91,6 +97,10 @@ function saved(result) {
   entry.value = result; action.value = '';
   notice.value = wasRelearn ? '已标记需要重新学习，请查看各技能的计划安排说明。' : '学习要求已保存，复习周期不变。';
   emit('resolved', result, true); emit('saved', result); notifyWordBooks(props.childId, props.language);
+}
+function practiceSaved() {
+  action.value = ''; practiceAdded.value = true;
+  notice.value = '已收集到加练清单；重复技能会合并，可继续查词后集中练习。';
 }
 watch(() => [props.childId, props.language, props.text, props.refresh], load, { immediate: true });
 </script>

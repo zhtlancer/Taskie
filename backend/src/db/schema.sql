@@ -932,3 +932,55 @@ WHEN NEW.child_id != OLD.child_id AND EXISTS (SELECT 1 FROM word_test_items WHER
 BEGIN
   SELECT RAISE(ABORT, 'word test source owner is immutable');
 END;
+
+-- Collected practice is independent of the frozen daily required lists.
+CREATE TABLE IF NOT EXISTS word_practice_sessions (
+  test_id TEXT PRIMARY KEY NOT NULL REFERENCES word_tests(id) ON DELETE CASCADE,
+  points INTEGER NOT NULL DEFAULT 0 CHECK(typeof(points) = 'integer' AND points BETWEEN 0 AND 10000),
+  earned_date TEXT,
+  eligible_date TEXT CHECK(eligible_date IS NULL OR (length(eligible_date) = 10 AND date(eligible_date) IS eligible_date)),
+  completed_at TEXT,
+  reward_day_id TEXT REFERENCES word_study_days(id) ON DELETE SET NULL,
+  point_log_id TEXT REFERENCES point_logs(id) ON DELETE SET NULL,
+  CHECK((completed_at IS NULL AND earned_date IS NULL AND points = 0 AND point_log_id IS NULL AND reward_day_id IS NULL) OR
+        (completed_at IS NOT NULL AND earned_date IS NOT NULL))
+);
+CREATE TABLE IF NOT EXISTS word_practice_queue (
+  id TEXT PRIMARY KEY NOT NULL,
+  child_id TEXT NOT NULL REFERENCES children(id) ON DELETE CASCADE,
+  language TEXT NOT NULL CHECK(language IN ('zh', 'en')),
+  character_id TEXT REFERENCES characters(id) ON DELETE CASCADE,
+  english_word_id TEXT REFERENCES english_words(id) ON DELETE CASCADE,
+  skill TEXT NOT NULL CHECK(skill IN ('recognize', 'write')),
+  queued_date TEXT NOT NULL CHECK(queued_date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND date(queued_date) IS queued_date),
+  created_at TEXT NOT NULL,
+  test_id TEXT REFERENCES word_practice_sessions(test_id) ON DELETE SET NULL,
+  CHECK((language = 'zh' AND character_id IS NOT NULL AND english_word_id IS NULL) OR
+        (language = 'en' AND english_word_id IS NOT NULL AND character_id IS NULL)),
+  UNIQUE(child_id, character_id, skill, queued_date),
+  UNIQUE(child_id, english_word_id, skill, queued_date)
+);
+CREATE INDEX IF NOT EXISTS idx_word_practice_queue_child ON word_practice_queue(child_id, language, created_at);
+CREATE TRIGGER IF NOT EXISTS word_practice_queue_insert BEFORE INSERT ON word_practice_queue
+BEGIN
+  SELECT RAISE(ABORT, 'word practice owner mismatch') WHERE
+    (NEW.language = 'zh' AND NOT EXISTS (SELECT 1 FROM characters WHERE id = NEW.character_id AND child_id = NEW.child_id)) OR
+    (NEW.language = 'en' AND NOT EXISTS (SELECT 1 FROM english_words WHERE id = NEW.english_word_id AND child_id = NEW.child_id)) OR
+    (NEW.test_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM word_tests WHERE id = NEW.test_id AND child_id = NEW.child_id AND language = NEW.language AND skill = NEW.skill));
+END;
+CREATE TRIGGER IF NOT EXISTS word_practice_queue_update BEFORE UPDATE ON word_practice_queue
+BEGIN
+  SELECT RAISE(ABORT, 'word practice owner mismatch') WHERE
+    NEW.child_id != OLD.child_id OR NEW.language != OLD.language OR NEW.character_id IS NOT OLD.character_id OR NEW.english_word_id IS NOT OLD.english_word_id OR NEW.skill != OLD.skill OR
+    (NEW.test_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM word_tests WHERE id = NEW.test_id AND child_id = NEW.child_id AND language = NEW.language AND skill = NEW.skill));
+END;
+CREATE TRIGGER IF NOT EXISTS word_practice_character_owner BEFORE UPDATE OF child_id ON characters
+WHEN NEW.child_id != OLD.child_id AND EXISTS (SELECT 1 FROM word_practice_queue WHERE character_id = OLD.id)
+BEGIN
+  SELECT RAISE(ABORT, 'word practice source owner is immutable');
+END;
+CREATE TRIGGER IF NOT EXISTS word_practice_english_owner BEFORE UPDATE OF child_id ON english_words
+WHEN NEW.child_id != OLD.child_id AND EXISTS (SELECT 1 FROM word_practice_queue WHERE english_word_id = OLD.id)
+BEGIN
+  SELECT RAISE(ABORT, 'word practice source owner is immutable');
+END;
