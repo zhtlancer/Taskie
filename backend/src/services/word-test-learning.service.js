@@ -1,7 +1,6 @@
 const { CATEGORIES } = require('./characters.service');
 const WordBooksService = require('./word-books.service');
 const { formSubmission } = require('../utils/form-submission');
-const { getTodayDate, shiftDate } = require('../utils/date');
 const fail = (status, message) => ({ status, message });
 const REASONS = ['needs_write', 'fix_strokes', 'fix_pinyin', 'needs_recognize'];
 
@@ -26,21 +25,8 @@ class WordTestLearningService {
       const describe = id => {
         const entry = this.characters.getCharacter(id);
         if (!entry || entry.child_id !== test.child_id) return null;
-        const plans = this.study.plans(test.child_id, 'zh');
-        return { ...entry, skills: skills.map(skill => {
-          const plan = plans.find(plan => plan.skill === skill && plan.enabled);
-          let scheduled = false;
-          if (plan) {
-            try {
-              const tomorrow = shiftDate(getTodayDate(), 1);
-              const date = plan.start_date > tomorrow ? plan.start_date : tomorrow;
-              const pool = this.study.pool(plan, date);
-              scheduled = Boolean((plan.new_target && pool.fresh.some(row => row.id === id)) ||
-                (plan.review_target && [...pool.review, ...pool.early].some(row => row.id === id)));
-            } catch (error) { if (![400, 403].includes(error.status)) throw error; }
-          }
-          return { skill, scheduled };
-        }) };
+        const progress = this.entries.skills(entry, 'zh');
+        return { ...entry, skills: skills.map(skill => ({ skill, scheduled: progress.find(row => row.skill === skill).scheduled })) };
       };
       return formSubmission(this.db, { body, user: actor }, 'word-test-learning', test.child_id, () => {
         const source = item.character_id && this.characters.getCharacter(item.character_id);
@@ -64,13 +50,8 @@ class WordTestLearningService {
           }
         }
         const next = CATEGORIES.filter(key => key === 'error_prone' || reasons.includes(key) || entry.categories.includes(key));
-        this.db.prepare('UPDATE characters SET categories = ?, is_mastered = 0, mastered_at = NULL WHERE id = ?').run(JSON.stringify(next), entry.id);
-        for (const skill of skills) {
-          // Advance existing reviews, without pretending this mark was a daily study attempt.
-          this.db.prepare(`UPDATE word_study_states SET stage = 0, next_due_date = MIN(next_due_date, ?)
-            WHERE character_id = ? AND child_id = ? AND skill = ?`)
-            .run(shiftDate(getTodayDate(), 1), entry.id, test.child_id, skill);
-        }
+        this.db.prepare('UPDATE characters SET categories = ? WHERE id = ?').run(JSON.stringify(next), entry.id);
+        this.entries.reopen(entry, 'zh', skills);
         return describe(entry.id);
       }, describe);
     })();

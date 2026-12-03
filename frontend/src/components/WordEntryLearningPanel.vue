@@ -1,0 +1,88 @@
+<template>
+  <section class="w-full space-y-3 text-left [overflow-wrap:anywhere]" data-word-entry-learning>
+    <p v-if="loading" role="status" class="text-xs text-slate-500 dark:text-slate-400">正在读取词条学习状态…</p>
+    <div v-else-if="error" class="space-y-2">
+      <p role="alert" class="text-sm text-rose-600 dark:text-rose-300">{{ error }}</p>
+      <button type="button" class="ui-button-secondary" @click="load">重新读取学习状态</button>
+    </div>
+    <div v-else-if="entry" class="rounded-2xl border border-emerald-200 dark:border-emerald-800 p-4 space-y-3 bg-emerald-50/40 dark:bg-emerald-950/20">
+      <p class="font-bold text-emerald-700 dark:text-emerald-300">{{ language === 'zh' ? '已在生字生词本' : '✅ 已在单词本中' }}</p>
+      <p class="text-sm font-bold">「{{ entry.char || entry.word }}」· 手工标记：{{ entry.is_mastered ? '已掌握' : '未掌握' }}</p>
+      <div v-if="language === 'en'" data-saved-learning-content class="rounded-xl bg-white dark:bg-slate-900 p-3 space-y-1 text-sm">
+        <p class="text-xs font-bold text-slate-500 dark:text-slate-400">已保存的学习释义</p>
+        <p v-if="entry.phonetic_uk" class="text-xs text-cyan-700 dark:text-cyan-300">英 /{{ entry.phonetic_uk }}/</p>
+        <p v-if="entry.phonetic_us" class="text-xs text-cyan-700 dark:text-cyan-300">美 /{{ entry.phonetic_us }}/</p>
+        <p v-if="!entry.phonetic_uk && !entry.phonetic_us && entry.phonetic" class="text-xs text-cyan-700 dark:text-cyan-300">/{{ entry.phonetic }}/</p>
+        <p v-if="entry.definition_zh">{{ entry.definition_zh }}</p>
+        <p v-if="entry.definition_en">{{ entry.definition_en }}</p>
+        <p v-if="!entry.definition_zh && !entry.definition_en" class="text-slate-500 dark:text-slate-400">尚未填写学习释义</p>
+      </div>
+      <p v-else class="text-sm">词条读音：{{ entry.pinyin || '尚未设置' }}</p>
+      <WordBookTags :books="entry.books" />
+      <p v-if="!entry.books?.length" class="text-xs text-slate-500 dark:text-slate-400">当前未归入词本</p>
+      <div class="flex flex-wrap gap-2 text-xs">
+        <span v-for="key in entry.categories" :key="key" class="rounded-lg border px-2 py-1" :class="category(key)?.chip">{{ category(key)?.label || key }}</span>
+        <span v-if="!entry.categories.length" class="text-slate-500 dark:text-slate-400">未设置要求标记</span>
+      </div>
+      <p v-if="language === 'en'" class="text-xs text-slate-600 dark:text-slate-300">默写大小写：{{ entry.strict_case ? '严格区分' : '不区分' }}（可在单词本详情中修改）</p>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        <div v-for="skill in entry.skills" :key="skill.skill" class="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-3 space-y-1 text-xs" :data-entry-skill="skill.skill">
+          <p class="font-bold">{{ skillLabel(skill.skill) }} · {{ { unlearned: '尚未学习', learning: '复习中', due: '待复习' }[skill.status] }}</p>
+          <p>最近学习：{{ skill.last_review_date || '—' }}</p><p>下次复习：{{ skill.next_due_date || '—' }}</p>
+          <p class="text-slate-500 dark:text-slate-400">{{ planMessage(skill) }}</p>
+        </div>
+      </div>
+      <p v-if="notice" role="status" class="text-sm font-bold text-emerald-700 dark:text-emerald-300">{{ notice }}</p>
+      <div class="flex flex-wrap gap-2">
+        <button type="button" class="ui-button-secondary" @click="action = 'categories'">修改要求</button>
+        <button type="button" class="ui-button-primary" @click="action = 'relearn'">需要重新学习</button>
+        <button type="button" class="ui-button-secondary" @click="load">重新读取学习状态</button>
+      </div>
+    </div>
+    <WordEntryLearningModal v-if="action && entry" :key="`${entry.id}:${action}`" :entry="entry" :action="action" @close="action = ''" @busy="$emit('busy', $event)" @saved="saved" />
+  </section>
+</template>
+
+<script setup>
+import { ref, watch } from 'vue';
+import api from '../api/client';
+import WordBookTags from './WordBookTags.vue';
+import WordEntryLearningModal from './WordEntryLearningModal.vue';
+import { CATEGORIES } from '../utils/wordBook';
+import { ENGLISH_CATEGORIES } from '../utils/englishWord';
+import { useAsyncScope } from '../composables/useAsyncScope';
+const props = defineProps({ childId: String, language: String, text: String, refresh: Number });
+const emit = defineEmits(['resolved', 'busy', 'saved']);
+const entry = ref(null), loading = ref(false), error = ref(''), action = ref(''), notice = ref('');
+let controller, serial = 0;
+const { capture } = useAsyncScope(() => [props.childId, props.language, props.text, props.refresh], () => {
+  controller?.abort(); serial++; action.value = ''; entry.value = null; notice.value = ''; emit('resolved', null, false);
+});
+const category = key => (props.language === 'zh' ? CATEGORIES : ENGLISH_CATEGORIES).find(row => row.key === key);
+const skillLabel = skill => skill === 'recognize' ? '认读' : props.language === 'zh' ? '书写' : '默写';
+function planMessage(skill) {
+  return { eligible: '符合当前计划范围，按学习日和数量安排', disabled: '未启用此技能的学习计划', outside_scope: '不在当前计划范围内，或词本读音需核对',
+    no_definition: '缺少学习释义，暂不能安排', no_new_target: '当前计划每日新学数量为 0', no_review_target: '当前计划每日复习数量为 0' }[skill.plan_status];
+}
+async function load() {
+  const current = capture(), request = ++serial;
+  controller?.abort(); controller = new AbortController();
+  entry.value = null; notice.value = ''; error.value = ''; emit('resolved', null, false);
+  if (!props.text?.trim()) { loading.value = false; emit('resolved', null, true); return; }
+  loading.value = true;
+  try {
+    const result = await api.lookupWordEntryLearning(props.childId, props.language, props.text, controller.signal);
+    if (!current() || request !== serial) return;
+    entry.value = result; emit('resolved', result, true);
+  } catch (err) {
+    if (current() && request === serial) error.value = err?.message || '学习状态读取失败，请重试';
+  } finally { if (current() && request === serial) loading.value = false; }
+}
+function saved(result) {
+  const wasRelearn = action.value === 'relearn';
+  entry.value = result; action.value = '';
+  notice.value = wasRelearn ? '已标记需要重新学习，请查看各技能的计划安排说明。' : '学习要求已保存，复习周期不变。';
+  emit('resolved', result, true); emit('saved', result);
+}
+watch(() => [props.childId, props.language, props.text, props.refresh], load, { immediate: true });
+</script>

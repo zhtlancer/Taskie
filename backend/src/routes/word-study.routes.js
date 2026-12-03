@@ -1,10 +1,18 @@
 const { generationWrite } = require('../utils/data-generation');
 
-async function wordStudyRoutes(app, { wordStudyService: study }) {
+async function wordStudyRoutes(app, { wordStudyService: study, wordEntryLearningService: entries }) {
   const handle = fn => async (request, reply) => {
     try { return fn(request); }
     catch (error) { return reply.code(error.status || error.statusCode || 500).send({ error: error.message || '学习操作失败' }); }
   };
+  app.get('/children/:id/word-entry-learning', handle(request => {
+    app.requireChildAccess(request, request.params.id);
+    return entries.find(request.params.id, request.query?.language, request.query?.text);
+  }));
+  app.post('/children/:id/word-entry-learning/:language/:entryId', generationWrite(app, request => {
+    app.requireChildAccess(request, request.params.id);
+    return entries.save(request.params.id, request.params.language, request.params.entryId, request.body || {}, request.user);
+  }));
   app.get('/children/:id/word-study', generationWrite(app, request => {
     app.requireChildAccess(request, request.params.id);
     return study.today(request.params.id, request.query?.language);

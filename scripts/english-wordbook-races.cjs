@@ -179,10 +179,10 @@ module.exports = async function checkEnglishModalRaces({ page, base, child, chil
     await oldLookup.wait();
     await input.fill('book');
     await lookup.getByRole('button', { name: /查词/ }).click();
-    await page.waitForFunction(el => el.value === 'book', await lookup.getByLabel('英文词条 *', { exact: true }).elementHandle());
+    await lookup.locator('[data-word-entry-learning]').getByText('「book」· 手工标记：未掌握', { exact: true }).waitFor();
     await oldLookup.release();
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-    assert.equal(await lookup.getByLabel('英文词条 *', { exact: true }).inputValue(), 'book');
+    assert.equal(await lookup.locator('[data-word-entry-learning]').getByText('「book」· 手工标记：未掌握', { exact: true }).count(), 1);
     const oldSuggestion = await hold('GET', '/api/dictionary/suggest', false);
     await input.fill('ap');
     await oldSuggestion.wait();
@@ -193,7 +193,7 @@ module.exports = async function checkEnglishModalRaces({ page, base, child, chil
     assert.equal(await lookup.getByRole('button', { name: 'apple', exact: true }).count(), 0);
     await input.fill('apple');
     await lookup.getByRole('button', { name: /查词/ }).click();
-    await page.waitForFunction(el => el.value === 'apple', await lookup.getByLabel('英文词条 *', { exact: true }).elementHandle());
+    await lookup.locator('[data-word-entry-learning]').getByText('「apple」· 手工标记：未掌握', { exact: true }).waitFor();
     await lookup.getByRole('button', { name: /查看完整原词典/ }).click();
     const article = page.getByRole('dialog', { name: '原词典 · apple', exact: true });
     await article.getByRole('button', { name: 'pie', exact: true }).waitFor();
@@ -281,7 +281,7 @@ module.exports = async function checkEnglishModalRaces({ page, base, child, chil
     console.log('PASS stale plan save success/error after restore preserves new save and parent target');
 
     // Use the actual 409 interceptor so generation is unknown while a new modal
-    // starts saving. Completing its first calibration must not strand that save.
+    // checks for an existing entry. Collection waits for that read and calibration.
     const trigger = await api('POST', '/english-words', { child_id: owner.id, word: 'calibrationtrigger', definition_zh: '校准触发词' });
     await page.goto(`${base}/child/${owner.id}/characters?lang=en`, { waitUntil: 'domcontentloaded' });
     await settled();
@@ -294,15 +294,15 @@ module.exports = async function checkEnglishModalRaces({ page, base, child, chil
     await calibration.wait();
     assert.equal(await page.evaluate(() => sessionStorage.getItem('taskie_data_generation')), null);
     const currentSave = await prepare('lookup', 'calibrationword', '');
-    await currentSave.button.click();
-    await currentSave.dialog.getByRole('button', { name: '保存中…', exact: true }).waitFor();
+    assert.equal(await currentSave.button.isDisabled(), true, 'collection waits for the calibrated wordbook status');
     const saved = page.waitForResponse(res => new URL(res.url()).pathname === '/api/english-words' && res.request().method() === 'POST');
     await calibration.release();
+    await currentSave.button.click();
     assert.equal((await saved).status(), 201);
     await currentSave.dialog.waitFor({ state: 'detached' });
     await page.locator('[data-english-word-card="calibrationword"]').waitFor();
     assert.equal((await api('GET', `/english-words?child_id=${owner.id}`)).filter(word => word.word === 'calibrationword').length, 1);
-    console.log('PASS first generation calibration after DATA_RESTORED completes a new save and closes its modal');
+    console.log('PASS first generation calibration after DATA_RESTORED resolves wordbook status, permits collection and closes its modal');
   } finally {
     // Release any outstanding intercepted requests before closing the context.
     await page.unroute(pattern);

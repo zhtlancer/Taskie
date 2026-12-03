@@ -205,6 +205,8 @@ export const api = {
   createWordTest: (data, options) => idempotentPost('/word-tests', data, options),
   answerWordTest: (id, itemId, data, options) => idempotentPost(`/word-tests/${id}/items/${itemId}/answer`, data, options),
   markWordTestLearning: (id, itemId, data, generation) => post(`/word-tests/${id}/items/${itemId}/learning`, data, formOptions(generation ?? getDataGeneration())),
+  lookupWordEntryLearning: (childId, language, text, signal) => get(`/children/${childId}/word-entry-learning`, { language, text }, signal, { silentError: true, preserveError: true }),
+  saveWordEntryLearning: (childId, language, id, data, generation) => post(`/children/${childId}/word-entry-learning/${language}/${id}`, data, formOptions(generation ?? getDataGeneration())),
   retryWordTestWrong: (id, data, options) => idempotentPost(`/word-tests/${id}/retry-wrong`, data, options),
   markWordTestWrong: (id, options) => idempotentPost(`/word-tests/${id}/mark-wrong`, {}, options),
   getWordBooks: (childId, language, params = {}, signal, options) => get('/word-books', { child_id: childId, language, ...params }, signal, options),

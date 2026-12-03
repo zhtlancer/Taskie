@@ -64,7 +64,7 @@ async function main() {
         await input.fill('record'); await input.press('Enter');
         await dialog.getByText('录入英语单词本', { exact: true }).waitFor();
         input = dialog.getByLabel('汉字或英文', { exact: true });
-        await dialog.getByText('英 /ˈrekɔːd/', { exact: true }).waitFor();
+        await dialog.locator('span').filter({ hasText: /^英 \/ˈrekɔːd\/$/ }).waitFor();
         assert.equal(await input.inputValue(), 'record');
         assert.equal(await dialog.getByLabel('收录到词本', { exact: true }).count(), role === 'child' ? 0 : 1);
         await dialog.getByPlaceholder('例如：n. 苹果').fill('课堂记录');
@@ -92,7 +92,7 @@ async function main() {
         await input.fill('record'); await dialog.getByRole('button', { name: '查询', exact: true }).tap();
         await dialog.getByRole('button', { name: '重试查询', exact: true }).waitFor();
         await dialog.getByRole('button', { name: '重试查询', exact: true }).tap();
-        await dialog.getByText('英 /ˈrekɔːd/', { exact: true }).waitFor();
+        await dialog.locator('span').filter({ hasText: /^英 \/ˈrekɔːd\/$/ }).waitFor();
         await dialog.getByText('✅ 已在单词本中', { exact: true }).waitFor();
         await dialog.locator('[data-english-pronunciations]').getByRole('button', { name: '🔊 英音', exact: true }).first().tap();
         await page.waitForFunction(() => window.__lookupPlayed.length === 1);

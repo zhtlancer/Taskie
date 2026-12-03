@@ -1,0 +1,151 @@
+// Build first. Real API/database; no external dictionary or persistent user data.
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const { launchBrowser, smokePort } = require('./browser-env.cjs');
+const { createTestApp, cleanupTestApp } = require('../backend/test/helper');
+const { getTodayDate, shiftDate } = require('../backend/src/utils/date');
+async function bounded(promise) {
+  let timer;
+  try { return await Promise.race([promise, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Held lookup did not settle')),15000); })]); }
+  finally { clearTimeout(timer); }
+}
+
+async function main() {
+  const c = createTestApp({ dictDir: null, clientDistDir: path.resolve(__dirname, '../frontend/dist') });
+  let browser;
+  const errors = [];
+  try {
+    await c.app.ready(); const base = await c.app.listen({ host: '127.0.0.1', port: smokePort() });
+    browser = await launchBrowser();
+    const { childrenService, charactersService: chars, englishWordsService: english, wordBooksService: books, wordStudyService: study } = c.app.services;
+    for (const [role, width, theme] of [['child',320,'light'],['parent',390,'dark'],['child',820,'dark'],['parent',1180,'light']]) {
+      const child = childrenService.createChild({ name: `查询状态${role}${width}` });
+      const word = chars.createCharacter({ child_id: child.id, char: '学校', pinyin: 'xué xiào', categories: ['write'] });
+      const single = chars.createCharacter({ child_id: child.id, char: '校', pinyin: 'xiào', categories: ['fix_pinyin'] });
+      const book = books.create({ child_id: child.id, language: 'zh', name: '课堂生词' }, { role: 'parent' });
+      books.add(book.id, { character_id: word.id }, { role: 'parent' });
+      const upper = english.createWord({ child_id: child.id, word: 'May', definition_zh: '已保存的五月释义', categories: ['write'], strict_case: true });
+      const lower = english.createWord({ child_id: child.id, word: 'may', definition_zh: '可以', confirmed_case_variants: ['May'], categories: ['recognize'] });
+      for (const language of ['zh','en']) for (const skill of ['recognize','write']) study.savePlan(child.id, skill, { days_of_week: [0,1,2,3,4,5,6] }, language);
+      for (const [language, entry] of [['zh',word],['en',upper]]) c.db.prepare(`INSERT INTO word_study_states
+        (id,child_id,language,character_id,english_word_id,skill,stage,next_due_date,last_review_date,failures) VALUES (?,?,?,?,?,'write',4,?,?,1)`)
+        .run(`state-${entry.id}`, child.id, language, language === 'zh' ? entry.id : null, language === 'en' ? entry.id : null, shiftDate(getTodayDate(),30), getTodayDate());
+      const token = c.app.jwt.sign({ role, ...(role === 'child' ? { child_id: child.id } : {}), epoch: c.app.sessionEpoch() });
+      const context = await browser.newContext({ viewport: { width, height: width < 500 ? 844 : 1024 }, colorScheme: theme, hasTouch: true, reducedMotion: 'reduce', serviceWorkers: 'block' });
+      let releaseRead = () => {};
+      try {
+        await context.addInitScript(({ child, token, role, theme }) => {
+          sessionStorage.setItem(`taskie_${role}_token`, token); sessionStorage.setItem('current_child',JSON.stringify(child));
+          localStorage.setItem('taskie_theme',theme); localStorage.setItem('app_sound_muted','true');
+        }, { child, token, role, theme });
+        const page = await context.newPage(); page.setDefaultTimeout(15000); page.on('pageerror', error => errors.push(error.message));
+        await page.route('**/*', route => new URL(route.request().url()).origin === base ? route.continue() : route.abort());
+        await page.goto(`${base}/child/${child.id}/today`, { waitUntil: 'domcontentloaded' });
+        await page.getByRole('button',{ name:'查字 / 查词',exact:true }).click();
+        const dialog = page.getByRole('dialog',{ name:'查字 / 查词',exact:true });
+        let input = dialog.getByLabel('汉字或英文',{ exact:true });
+        await input.fill('学校');
+        const panel = dialog.locator('[data-word-entry-learning]');
+        await panel.getByText('「学校」· 手工标记：未掌握',{exact:true}).waitFor();
+        await panel.getByText('课堂生词',{exact:true}).waitFor();
+        assert.match(await panel.locator('[data-entry-skill="write"]').innerText(), /复习中/);
+        chars.markMastered(word.id,true);
+        await panel.getByRole('button',{name:'重新读取学习状态',exact:true}).click();
+        await panel.getByText('「学校」· 手工标记：已掌握',{exact:true}).waitFor();
+        chars.markMastered(word.id,false);
+        await input.press('Enter');
+        await panel.getByText('「学校」· 手工标记：未掌握',{exact:true}).waitFor();
+        await panel.getByRole('button',{ name:'修改要求',exact:true }).click();
+        let editor = page.getByRole('dialog',{ name:'修改学习要求',exact:true });
+        if (width === 390) await editor.screenshot({ path:'/tmp/taskie-lookup-learning-edit.png' });
+        assert.equal(await editor.getByLabel('会写',{exact:true}).isDisabled(), role === 'child');
+        await editor.getByLabel('笔画要改正',{exact:true}).check();
+        if (width === 390) {
+          let arrived; const started = new Promise(resolve => { arrived = resolve; });
+          const gate = new Promise(resolve => { releaseRead = resolve; });
+          await page.route(`**/api/children/${child.id}/word-entry-learning/zh/${word.id}`,async route => { arrived(); await gate; await route.continue(); },{times:1});
+          await editor.getByRole('button',{ name:'保存要求',exact:true }).click(); await bounded(started);
+          await page.keyboard.press('Escape'); assert.equal(await editor.isVisible(),true);
+          assert.equal(await input.isDisabled(),true); releaseRead();
+        } else await editor.getByRole('button',{ name:'保存要求',exact:true }).click();
+        await editor.waitFor({state:'detached'});
+        assert.equal(c.db.prepare('SELECT stage FROM word_study_states WHERE character_id = ?').get(word.id).stage,4);
+        assert.ok(chars.getCharacter(word.id).categories.includes('fix_strokes'));
+        await panel.getByRole('button',{ name:'需要重新学习',exact:true }).click();
+        editor = page.getByRole('dialog',{ name:'需要重新学习',exact:true });
+        assert.equal(await editor.getByLabel('书写',{exact:true}).isChecked(),true);
+        assert.equal(await editor.getByLabel('认读',{exact:true}).isChecked(),false);
+        await editor.getByRole('button',{ name:'确认加入后续学习',exact:true }).click(); await editor.waitFor({state:'detached'});
+        const state = c.db.prepare('SELECT * FROM word_study_states WHERE character_id = ?').get(word.id);
+        assert.equal(state.stage,0); assert.equal(state.next_due_date,shiftDate(getTodayDate(),1));
+        await dialog.getByRole('button',{name:'单独查询「校」',exact:true}).click();
+        await panel.getByText('「校」· 手工标记：未掌握',{exact:true}).waitFor();
+        assert.deepEqual(chars.getCharacter(single.id).categories,['fix_pinyin']);
+
+        if (width === 820) {
+          let arrived, finished;
+          const started = new Promise(resolve => { arrived = resolve; });
+          const done = new Promise(resolve => { finished = resolve; });
+          const gate = new Promise(resolve => { releaseRead = resolve; });
+          await page.route(`**/api/children/${child.id}/word-entry-learning?language=zh&text=${encodeURIComponent('学校')}`,async route => {
+            try {
+              const response = await route.fetch(); arrived(); await gate;
+              try { await route.fulfill({response}); } catch (error) { if (!/already handled|has been closed|context disposed/i.test(error.message)) throw error; }
+            } finally { finished(); }
+          },{times:1});
+          await input.fill('学校'); await bounded(started);
+          await input.fill('校'); await panel.getByText('「校」· 手工标记：未掌握',{exact:true}).waitFor();
+          releaseRead(); await bounded(done);
+          assert.equal(await panel.getByText('「学校」· 手工标记：未掌握',{exact:true}).count(),0);
+        }
+
+        await input.fill('May'); await input.press('Enter');
+        await panel.getByText('「May」· 手工标记：未掌握',{exact:true}).waitFor();
+        await panel.getByText('默写大小写：严格区分（可在单词本详情中修改）',{exact:true}).waitFor();
+        assert.equal(await dialog.getByRole('button',{name:'加入单词本',exact:true}).count(),0);
+        await panel.locator('[data-saved-learning-content]').getByText('已保存的五月释义',{exact:true}).waitFor();
+        assert.equal(english.getWord(upper.id).definition_zh,'已保存的五月释义');
+        english.markMastered(upper.id,true);
+        await dialog.getByLabel('汉字或英文',{exact:true}).press('Enter');
+        await panel.getByText('「May」· 手工标记：已掌握',{exact:true}).waitFor();
+        english.markMastered(upper.id,false);
+        input = dialog.getByLabel('汉字或英文',{exact:true}); await input.fill('may'); await input.press('Enter');
+        await panel.getByText('「may」· 手工标记：未掌握',{exact:true}).waitFor();
+        assert.equal(english.getWord(lower.id).is_mastered,false);
+
+        if (width === 390) {
+          // Commit succeeds but the response is lost. A stale retry must not reset later study.
+          await input.fill('May'); await input.press('Enter');
+          await panel.getByText('「May」· 手工标记：未掌握',{exact:true}).waitFor();
+          await panel.getByRole('button',{name:'需要重新学习',exact:true}).click();
+          editor = page.getByRole('dialog',{name:'需要重新学习',exact:true});
+          let original;
+          await page.route(`**/api/children/${child.id}/word-entry-learning/en/${upper.id}`,async route => {
+            original = route.request().postDataJSON(); const result = await route.fetch(); assert.equal(result.status(),200); await route.abort('failed');
+          },{times:1});
+          await editor.getByRole('button',{name:'确认加入后续学习',exact:true}).click();
+          await editor.getByRole('button',{name:'按原内容重试',exact:true}).waitFor();
+          c.db.prepare('UPDATE word_study_states SET stage = 2 WHERE english_word_id = ?').run(upper.id);
+          await page.keyboard.press('Escape');
+          await panel.getByRole('button',{name:'需要重新学习',exact:true}).click();
+          editor = page.getByRole('dialog',{name:'需要重新学习',exact:true});
+          await editor.getByRole('button',{name:'恢复草稿',exact:true}).click();
+          const request = page.waitForRequest(req => req.url().endsWith(`/word-entry-learning/en/${upper.id}`) && req.method() === 'POST');
+          await editor.getByRole('button',{name:'按原内容重试',exact:true}).click();
+          assert.deepEqual((await request).postDataJSON(),original); await editor.waitFor({state:'detached'});
+          assert.equal(c.db.prepare('SELECT stage FROM word_study_states WHERE english_word_id = ?').get(upper.id).stage,2);
+        }
+        if (width === 320) await page.evaluate(() => document.documentElement.style.fontSize = '24px');
+        await panel.screenshot({ path:`/tmp/taskie-lookup-learning-${width}.png` });
+        const geometry = await panel.evaluate(element => ({ width: element.clientWidth, scroll: element.scrollWidth,
+          buttons: [...element.querySelectorAll('button')].map(button => ({width:button.getBoundingClientRect().width,height:button.getBoundingClientRect().height})) }));
+        assert.ok(geometry.scroll <= geometry.width + 1,JSON.stringify(geometry));
+        assert.ok(geometry.buttons.every(button => button.width >= 44 && button.height >= 44));
+        await page.keyboard.press('Escape'); await dialog.waitFor({state:'detached'});
+        console.log(`PASS lookup learning ${role} ${width} ${theme}`);
+      } finally { releaseRead(); await context.close(); }
+    }
+    assert.deepEqual(errors,[]);
+  } finally { await browser?.close(); await c.app.close(); cleanupTestApp(c); c.db.close(); }
+}
+main().catch(error => { console.error(error); process.exitCode = 1; });

@@ -1,5 +1,5 @@
 <template>
-  <UiDialog v-if="modelValue" :title="unified ? '查字 / 查词' : '查词与收录单词'" wide :busy="saving" @close="close">
+  <UiDialog v-if="modelValue" :title="unified ? '查字 / 查词' : '查词与收录单词'" wide :busy="busy" @close="close">
     <div class="space-y-4">
       <p v-if="unified" class="text-xs text-slate-500 dark:text-slate-400">输入汉字或英文后查询，会自动切换查询功能。</p>
       <!-- Lookup search bar -->
@@ -14,7 +14,7 @@
           autocorrect="off"
           spellcheck="false"
           :placeholder="unified ? '输入汉字或英文，如 春天 / apple' : '输入英文单词或短语，如 apple / May / look after'"
-          :disabled="saving"
+          :disabled="busy"
           class="flex-1 min-w-[200px] min-h-11 rounded-2xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-4 text-sm font-bold text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-brand-500"
           @input="onQueryInput"
           @compositionstart="composing = true"
@@ -23,7 +23,7 @@
         />
         <button
           type="submit"
-          :disabled="lookingUp || saving || composing || !query.trim()"
+          :disabled="lookingUp || busy || composing || !query.trim()"
           class="min-h-11 px-4 rounded-2xl bg-brand-500 hover:bg-brand-600 text-white text-sm font-black disabled:opacity-50"
         >
           {{ lookingUp ? '查询中…' : unified ? '查询' : '🔍 查词' }}
@@ -50,7 +50,7 @@
       <!-- Lookup error / audio error -->
       <div v-if="lookupError" role="alert" class="rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-3 py-2 text-xs font-bold text-amber-800 dark:text-amber-200 space-y-2">
         <p>{{ lookupError }} 可在下方手工填写，已有更正会保留。</p>
-        <button type="button" :disabled="lookingUp || saving" class="ui-button-secondary min-h-11" @click="runLookup(query)">重试查询</button>
+        <button type="button" :disabled="lookingUp || busy" class="ui-button-secondary min-h-11" @click="runLookup(query)">重试查询</button>
       </div>
       <p v-if="audioError" class="rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-3 py-2 text-xs font-bold text-amber-800 dark:text-amber-200">
         {{ audioError }}
@@ -125,16 +125,12 @@
         {{ dictReason || '离线词典未启用，可在下方直接手动填写音标与释义收录。' }}
       </div>
 
+      <WordEntryLearningPanel :child-id="childId" language="en" :text="form.word" :refresh="entryRefresh" @resolved="resolveEntry" @busy="entryBusy = $event" @saved="syncEntry" />
+
       <!-- Wordbook form (auto-filled or manual entry) -->
-      <div class="rounded-2xl border border-slate-200 dark:border-slate-700 p-4 space-y-3 bg-white dark:bg-slate-900">
+      <div v-if="!alreadyInBook" class="rounded-2xl border border-slate-200 dark:border-slate-700 p-4 space-y-3 bg-white dark:bg-slate-900">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <h3 class="text-sm font-black text-slate-800 dark:text-slate-100">录入英语单词本</h3>
-          <span
-            v-if="alreadyInBook"
-            class="px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300"
-          >
-            ✅ 已在单词本中
-          </span>
         </div>
 
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -170,9 +166,9 @@
           </label>
         </div>
 
-        <EnglishSensesEditor v-model="form" :candidates="dictionaryCandidates" :pronunciations="dictionaryPronunciations" :disabled="saving" />
+        <EnglishSensesEditor v-model="form" :candidates="dictionaryCandidates" :pronunciations="dictionaryPronunciations" :disabled="busy" />
 
-        <WordBookSelect v-if="!alreadyInBook" v-model="form.book_id" :child-id="childId" language="en" :disabled="saving" />
+        <WordBookSelect v-if="!alreadyInBook" v-model="form.book_id" :child-id="childId" language="en" :disabled="busy" />
 
         <label class="block text-xs font-bold text-slate-600 dark:text-slate-300">
           记忆笔记（选填）
@@ -204,11 +200,11 @@
         </div>
 
         <label class="flex items-center gap-2 min-h-11 text-xs font-bold text-slate-700 dark:text-slate-200">
-          <input v-model="form.strict_case" type="checkbox" :disabled="saving" class="w-5 h-5 accent-brand-500" />
+          <input v-model="form.strict_case" type="checkbox" :disabled="busy" class="w-5 h-5 accent-brand-500" />
           默写时严格区分大小写
         </label>
         <p class="text-xs text-slate-500 dark:text-slate-400">适合专名、缩写；普通词可保持关闭。</p>
-        <EnglishCaseConfirmation v-model="form.confirmed_case_variants" :word="form.word" :variants="caseVariants" :disabled="saving" />
+        <EnglishCaseConfirmation v-model="form.confirmed_case_variants" :word="form.word" :variants="caseVariants" :disabled="busy" />
 
         <p v-if="saveError" role="alert" class="text-xs font-bold text-rose-600 dark:text-rose-300">
           {{ saveError }}
@@ -217,14 +213,15 @@
     </div>
 
     <template #footer>
-      <button type="button" :disabled="saving" class="ui-button-secondary" @click="close">取消</button>
+      <button type="button" :disabled="busy" class="ui-button-secondary" @click="close">取消</button>
       <button
+        v-if="!alreadyInBook"
         type="button"
-        :disabled="saving || alreadyInBook || !isValidEnglishWord(form.word) || !caseConfirmed"
+        :disabled="busy || !entryReady || !isValidEnglishWord(form.word) || !caseConfirmed"
         class="ui-button-primary"
         @click="saveWord"
       >
-        {{ saving ? '保存中…' : alreadyInBook ? '已在单词本中' : '加入单词本' }}
+        {{ busy ? '保存中…' : alreadyInBook ? '已在单词本中' : '加入单词本' }}
       </button>
     </template>
 
@@ -241,6 +238,7 @@
 <script setup>
 import { ref, computed, watch } from 'vue';
 import UiDialog from './UiDialog.vue';
+import WordEntryLearningPanel from './WordEntryLearningPanel.vue';
 import WordBookSelect from './WordBookSelect.vue';
 import EnglishPronunciations from './EnglishPronunciations.vue';
 import DictionaryIndexNotice from './DictionaryIndexNotice.vue';
@@ -286,7 +284,8 @@ const dictSuggestions = ref([]);
 const suggestList = ref([]);
 const audioError = ref('');
 const articleWord = ref('');
-const saving = ref(false);
+const saving = ref(false), entryBusy = ref(false), existingEntry = ref(null), entryReady = ref(false), entryRefresh = ref(0);
+const busy = computed(() => saving.value || entryBusy.value);
 const saveError = ref('');
 const serverCaseVariants = ref([]);
 
@@ -320,7 +319,7 @@ function reset() {
   suggestController?.abort();
   stopDictionaryAudio();
   lookingUp.value = false;
-  saving.value = false;
+  saving.value = false; entryBusy.value = false; existingEntry.value = null; entryReady.value = false;
   lookupDone.value = false;
   lookupError.value = '';
   audioError.value = '';
@@ -338,21 +337,21 @@ function reset() {
 const activeMatch = computed(() => matches.value[selectedMatchIndex.value] || null);
 const dictionaryCandidates = computed(() => identityKey(form.value.word) === identityKey(activeMatch.value?.word) ? activeMatch.value?.senses || [] : []);
 const dictionaryPronunciations = computed(() => identityKey(form.value.word) === identityKey(activeMatch.value?.word) ? activeMatch.value?.pronunciations || [] : []);
-const alreadyInBook = computed(() => {
-  const key = identityKey(form.value.word);
-  return Boolean(key && store.isWordInBook(key, props.childId));
-});
+const alreadyInBook = computed(() => Boolean(existingEntry.value));
+function resolveEntry(entry, ready) { existingEntry.value = entry; entryReady.value = ready; }
+function syncEntry(entry) { store.acceptWordSnapshot(entry); store.refreshAfterMutation(props.childId); }
 const caseVariants = computed(() => englishCaseVariants(form.value.word, [
   ...(store.isLoadedFor(props.childId) ? store.words.map(word => word.word) : []), ...serverCaseVariants.value
 ]));
 const caseConfirmed = computed(() => caseVariants.value.every(word => form.value.confirmed_case_variants.includes(word)));
 watch(() => form.value.word, () => {
+  existingEntry.value = null; entryReady.value = false;
   serverCaseVariants.value = [];
   form.value.confirmed_case_variants = [];
 }, { flush: 'sync' });
 
 function close() {
-  if (!saving.value) emit('update:modelValue', false);
+  if (!busy.value) emit('update:modelValue', false);
 }
 
 function applyMatchToForm(match, preserveEdits = false) {
@@ -416,7 +415,7 @@ function prepareManualWord(word) {
 }
 
 async function runLookup(raw) {
-  if (saving.value || composing.value) return;
+  if (busy.value || composing.value) return;
   queryError.value = '';
   if (props.unified) {
     const result = lookupQuery(raw);
@@ -440,6 +439,7 @@ async function runLookup(raw) {
   matches.value = [];
   dictSuggestions.value = [];
   prepareManualWord(clean);
+  entryRefresh.value++;
   lookupError.value = '';
   audioError.value = '';
   saveError.value = '';
@@ -489,7 +489,7 @@ async function playClip(url) {
 }
 
 async function saveWord() {
-  if (saving.value || alreadyInBook.value) return;
+  if (busy.value || alreadyInBook.value || !entryReady.value) return;
   if (!isValidEnglishWord(form.value.word)) {
     saveError.value = '请输入有效的英文单词或短语';
     return;

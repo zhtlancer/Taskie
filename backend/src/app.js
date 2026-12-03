@@ -100,7 +100,9 @@ function buildApp(opts = {}) {
   tasksService.scheduleService = scheduleService;
   const timeStatsService = new TimeStatsService(db);
   const wordStudyService = new WordStudyService(db, rewardsService);
+  const wordEntryLearningService = new (require('./services/word-entry-learning.service'))(db, charactersService, englishWordsService, wordStudyService);
   wordTestsService.learning = new (require('./services/word-test-learning.service'))(db, wordTestsService, charactersService, wordStudyService);
+  wordTestsService.learning.entries = wordEntryLearningService;
   tasksService.wordStudyService = wordStudyService;
   statsService.wordStudyService = wordStudyService;
   rewardsService.wordStudyService = wordStudyService;
@@ -144,6 +146,7 @@ function buildApp(opts = {}) {
     classHomeworkService,
     timeStatsService,
     wordStudyService,
+    wordEntryLearningService,
     homeworkService,
     recurringHomeworkService,
     homeworkStudyService,
@@ -263,7 +266,7 @@ function buildApp(opts = {}) {
   fastify.register(timersRoutes, { prefix: '/api', timersService, tasksService, periodsService });
   fastify.register(taskStudyRoutes, { prefix: '/api', taskStudyService });
   fastify.register(scheduleRoutes, { prefix: '/api', scheduleService, classStatsService });
-  fastify.register(wordStudyRoutes, { prefix: '/api', wordStudyService });
+  fastify.register(wordStudyRoutes, { prefix: '/api', wordStudyService, wordEntryLearningService });
   fastify.register(homeworkRoutes, { prefix: '/api', homeworkService, homeworkStudyService, recurringHomeworkService });
 
   return fastify;

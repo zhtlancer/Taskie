@@ -1,5 +1,5 @@
 <template>
-  <UiDialog v-if="isOpen" :busy="isSubmitting" :title="unified ? '查字 / 查词' : '实时查笔画'" wide @close="close">
+  <UiDialog v-if="isOpen" :busy="busy" :title="unified ? '查字 / 查词' : '实时查笔画'" wide @close="close">
     <template #subtitle>{{ unified ? '输入后点查询，自动识别汉字或英文；可看笔顺、查释义、听发音并收录。' : '输入汉字或词语，查看书写动画，并加入生字生词本' }}</template>
     <div class="flex flex-col items-center min-w-0">
         <!-- 1. Input Section (Large iPad friendly touch input) -->
@@ -9,7 +9,7 @@
               :aria-label="unified ? '汉字或英文' : '汉字或词语'"
               ref="charInputRef"
               autofocus
-              :disabled="isSubmitting"
+              :disabled="busy"
               v-model="inputRaw"
               type="text"
               :maxlength="unified ? 100 : 20"
@@ -27,7 +27,7 @@
             <button
               v-if="inputRaw"
               type="button"
-              :disabled="isSubmitting"
+              :disabled="busy"
               @click="clearInput"
               class="absolute right-1.5 w-11 h-11 rounded-full bg-slate-200 dark:bg-slate-700 hover:bg-slate-300 dark:hover:bg-slate-600 text-slate-500 dark:text-slate-400 flex items-center justify-center text-xs font-bold active:scale-90"
               title="清空"
@@ -37,7 +37,7 @@
           </div>
           <div v-if="unified" class="flex flex-wrap items-center justify-between gap-2 mt-2">
             <p class="text-xs text-slate-500 dark:text-slate-400">{{ detectedLanguage === 'en' ? '已识别英文，点击查询查看释义和发音。' : detectedLanguage === 'zh' ? '已识别汉字，可查看笔顺并收录。' : '支持汉字、英文单词和短语。' }}</p>
-            <button type="button" :disabled="isSubmitting || composing || !inputRaw.trim()" class="ui-button-primary min-h-11" @click="onInputConfirm">查询</button>
+            <button type="button" :disabled="busy || composing || !inputRaw.trim()" class="ui-button-primary min-h-11" @click="onInputConfirm">查询</button>
           </div>
           <p v-if="queryError" role="alert" class="mt-2 text-sm text-amber-700 dark:text-amber-300">{{ queryError }}</p>
 
@@ -48,7 +48,7 @@
               v-for="s in quickChars"
               :key="s"
               type="button"
-              :disabled="isSubmitting"
+              :disabled="busy"
               @click="selectChar(s)"
               class="min-h-[44px] min-w-[44px] px-2.5 py-1 rounded-xl text-xs font-black transition-all active:scale-95 shrink-0"
               :class="entry === s ? 'bg-brand-500 text-white shadow-button' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'"
@@ -129,15 +129,17 @@
 
         <!-- 4. Core Action Button: ⭐ 加入生字生词本 / ✅ 已在生字生词本 -->
         <div class="w-full max-w-md mt-6 pt-3 border-t border-slate-100 dark:border-slate-700 flex flex-col items-center">
+          <WordEntryLearningPanel :child-id="childId" language="zh" :text="entry" :refresh="entryRefresh" class="mb-3" @resolved="resolveEntry" @busy="entryBusy = $event" @saved="syncEntry" />
+          <button v-if="chars.length > 1" type="button" :disabled="busy" class="ui-button-secondary mb-3" @click="selectChar(currentChar)">单独查询「{{ currentChar }}」</button>
           <!-- Categories to mark the entry with when it is added -->
-          <div v-if="!isAlreadyInBook && entry" class="w-full mb-3">
+          <div v-if="entryReady && !isAlreadyInBook && entry" class="w-full mb-3">
             <span class="text-xs font-bold text-slate-400">加入时标记（可选）:</span>
             <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-1.5">
               <button
                 v-for="category in CATEGORIES"
                 :key="category.key"
                 type="button"
-                :disabled="isSubmitting"
+                :disabled="busy"
                 @click="toggleNewCategory(category.key)"
                 class="min-h-[44px] rounded-xl border text-xs font-black transition-all active:scale-95"
                 :class="newCategories.includes(category.key) ? category.chip : 'bg-white dark:bg-slate-900 text-slate-400 border-dashed border-slate-300 dark:border-slate-600'"
@@ -148,28 +150,18 @@
             </div>
           </div>
           <!-- Add to Character Book Button -->
-          <WordBookSelect v-if="!isAlreadyInBook && entry" v-model="selectedBook" class="w-full mb-3" :child-id="childId" language="zh" :disabled="isSubmitting" />
+          <WordBookSelect v-if="entryReady && !isAlreadyInBook && entry" v-model="selectedBook" class="w-full mb-3" :child-id="childId" language="zh" :disabled="busy" />
           <button
-            v-if="!isAlreadyInBook"
+            v-if="entryReady && !isAlreadyInBook"
             type="button"
             @click="onAddToBook"
-            :disabled="isSubmitting || !entry"
+            :disabled="busy || !entry"
             class="w-full min-h-14 py-2 px-4 rounded-2xl bg-gradient-to-r from-amber-400 via-orange-400 to-amber-500 hover:from-amber-500 hover:to-orange-500 text-white font-black text-base shadow-yellow-button active:scale-98 transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
           >
-            <span class="text-xl">{{ isSubmitting ? '⏳' : '⭐' }}</span>
-            <span>{{ isSubmitting ? '正在加入…' : '加入生字生词本' }}</span>
-            <span v-if="!isSubmitting" class="hidden sm:inline text-xs opacity-90">（入本后可随时复习打卡）</span>
+            <span class="text-xl">{{ busy ? '⏳' : '⭐' }}</span>
+            <span>{{ busy ? '正在加入…' : '加入生字生词本' }}</span>
+            <span v-if="!busy" class="hidden sm:inline text-xs opacity-90">（入本后可随时复习打卡）</span>
           </button>
-
-          <!-- Already in Book Button -->
-          <div
-            v-else
-            class="w-full h-14 rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border-2 border-emerald-300 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300 font-black text-base flex items-center justify-center gap-2 shadow-xs"
-          >
-            <span class="text-xl">✅</span>
-            <span>已在生字生词本</span>
-            <span class="hidden sm:inline text-xs font-bold text-emerald-600 dark:text-emerald-300">（随时可以临摹复习）</span>
-          </div>
 
           <p v-if="toastMessage" :role="toastError ? 'alert' : 'status'" class="mt-2 text-xs font-bold animate-pop-in" :class="toastError ? 'text-rose-600 dark:text-rose-300' : 'text-emerald-600 dark:text-emerald-300'">
             {{ toastMessage }}
@@ -181,6 +173,7 @@
 
 <script setup>
 import UiDialog from './UiDialog.vue';
+import WordEntryLearningPanel from './WordEntryLearningPanel.vue';
 import WordBookSelect from './WordBookSelect.vue';
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue';
 import HanziGrid from './HanziGrid.vue';
@@ -229,7 +222,11 @@ const composing = ref(false), queryError = ref('');
 const detectedLanguage = computed(() => composing.value ? '' : lookupQuery(inputRaw.value).language);
 const selectedIndex = ref(0);
 const dynamicStrokes = ref(null);
-const isSubmitting = ref(false);
+const isSubmitting = ref(false), entryBusy = ref(false), entryReady = ref(false), existingEntry = ref(null), entryRefresh = ref(0);
+const busy = computed(() => isSubmitting.value || entryBusy.value);
+function resolveEntry(value, ready) { existingEntry.value = value; entryReady.value = ready; }
+function syncEntry() { characterStore.fetchCharacters(props.childId); }
+watch(entry, () => { existingEntry.value = null; entryReady.value = false; }, { flush: 'sync' });
 const toastMessage = ref('');
 const toastError = ref(false);
 const newCategories = ref([]);
@@ -251,6 +248,7 @@ function invalidateSubmission() {
 function handleScopeChange() {
   invalidateSubmission();
   newCategories.value = [];
+  isOpen.value = false;
   characterStore.clear(props.childId || null);
   if (isOpen.value && props.childId) characterStore.ensureChildLoaded(props.childId);
 }
@@ -305,9 +303,7 @@ const strokesCount = computed(() => {
   return getCharStrokes(currentChar.value) || '—';
 });
 
-const isAlreadyInBook = computed(() => {
-  return characterStore.isCharInBook(entry.value, props.childId);
-});
+const isAlreadyInBook = computed(() => Boolean(existingEntry.value));
 
 // Typing shows the latest character's strokes, as before; the whole entry is what gets added.
 function onInputChanged() {
@@ -330,7 +326,7 @@ function pickChar(index) {
 }
 
 function toggleNewCategory(key) {
-  if (isSubmitting.value) return;
+  if (busy.value) return;
   playClick();
   newCategories.value = newCategories.value.includes(key)
     ? newCategories.value.filter(item => item !== key)
@@ -338,7 +334,7 @@ function toggleNewCategory(key) {
 }
 
 function onInputConfirm(event) {
-  if (isSubmitting.value || composing.value || event?.isComposing || event?.keyCode === 229) return;
+  if (busy.value || composing.value || event?.isComposing || event?.keyCode === 229) return;
   event?.preventDefault?.();
   if (props.unified) {
     const result = lookupQuery(inputRaw.value);
@@ -346,10 +342,11 @@ function onInputConfirm(event) {
     if (result.language === 'en') { emit('switch-query', result); return; }
   }
   onInputChanged();
+  entryRefresh.value++;
 }
 
 function selectChar(text) {
-  if (isSubmitting.value) return;
+  if (busy.value) return;
   playClick();
   inputRaw.value = text;
   queryError.value = '';
@@ -359,7 +356,7 @@ function selectChar(text) {
 }
 
 function clearInput() {
-  if (isSubmitting.value) return;
+  if (busy.value) return;
   playClick();
   inputRaw.value = '';
   onInputChanged();
@@ -379,7 +376,7 @@ function onGridReady(data) {
 
 async function onAddToBook() {
   playClick();
-  if (!entry.value || isSubmitting.value) return;
+  if (!entry.value || busy.value || !entryReady.value || isAlreadyInBook.value) return;
 
   clearToast();
   isSubmitting.value = true;
@@ -409,6 +406,7 @@ async function onAddToBook() {
       toastMessage.value = '';
       toastTimer = null;
     }, 2500);
+    entryRefresh.value++;
     if (res.character) emit('added', res.character);
   } catch (err) {
     if (!matches()) return;
@@ -421,7 +419,7 @@ async function onAddToBook() {
 }
 
 function close() {
-  if (isSubmitting.value) return;
+  if (busy.value) return;
   playClick();
   isOpen.value = false;
 }
