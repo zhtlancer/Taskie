@@ -58,6 +58,9 @@
 
       <!-- Dictionary match card -->
       <div v-if="matches.length" class="rounded-2xl border border-brand-200/80 dark:border-brand-800 bg-brand-50/50 dark:bg-brand-950/20 p-4 space-y-3">
+        <p v-if="differentDictionaryEntry" data-dictionary-entry-notice role="status" class="text-sm font-bold text-amber-800 dark:text-amber-200">
+          词典{{ approximateDictionaryMatch ? '近似匹配' : '匹配' }}：{{ activeMatch.word }}；当前管理：{{ form.word }}。此处词典释义与发音对应 {{ activeMatch.word }}，不会替换已保存的词条内容。
+        </p>
         <!-- Case variants switcher e.g. May vs may -->
         <div v-if="matches.length > 1" class="flex flex-wrap items-center gap-2">
           <span class="text-xs font-bold text-slate-500 dark:text-slate-400">词条区分：</span>
@@ -125,7 +128,8 @@
         {{ dictReason || '离线词典未启用，可在下方直接手动填写音标与释义收录。' }}
       </div>
 
-      <WordEntryLearningPanel :child-id="childId" language="en" :text="form.word" :refresh="entryRefresh" @resolved="resolveEntry" @busy="entryBusy = $event" @saved="syncEntry" />
+      <WordEntryLearningPanel :child-id="childId" language="en" :text="form.word" :refresh="entryRefresh" @resolved="resolveEntry" @busy="entryBusy = $event" @saved="syncEntry" @navigate="navigateTo" />
+      <p v-if="navigationError" role="alert" class="text-sm text-rose-600 dark:text-rose-300">{{ navigationError }}</p>
 
       <!-- Wordbook form (auto-filled or manual entry) -->
       <div v-if="!alreadyInBook" class="rounded-2xl border border-slate-200 dark:border-slate-700 p-4 space-y-3 bg-white dark:bg-slate-900">
@@ -237,6 +241,7 @@
 
 <script setup>
 import { ref, computed, watch } from 'vue';
+import { useRouter } from 'vue-router';
 import UiDialog from './UiDialog.vue';
 import WordEntryLearningPanel from './WordEntryLearningPanel.vue';
 import WordBookSelect from './WordBookSelect.vue';
@@ -270,6 +275,7 @@ const props = defineProps({
 
 const emit = defineEmits(['update:modelValue', 'added', 'switch-query']);
 const store = useEnglishWordStore();
+const router = useRouter();
 const isParent = ref(currentRole() === 'parent');
 
 const query = ref('');
@@ -285,7 +291,8 @@ const suggestList = ref([]);
 const audioError = ref('');
 const articleWord = ref('');
 const saving = ref(false), entryBusy = ref(false), existingEntry = ref(null), entryReady = ref(false), entryRefresh = ref(0);
-const busy = computed(() => saving.value || entryBusy.value);
+const navigating = ref(false), navigationError = ref('');
+const busy = computed(() => saving.value || entryBusy.value || navigating.value);
 const saveError = ref('');
 const serverCaseVariants = ref([]);
 
@@ -324,6 +331,7 @@ function reset() {
   lookupError.value = '';
   audioError.value = '';
   saveError.value = '';
+  navigating.value = false; navigationError.value = '';
   serverCaseVariants.value = [];
   matches.value = [];
   dictSuggestions.value = [];
@@ -335,6 +343,8 @@ function reset() {
 }
 
 const activeMatch = computed(() => matches.value[selectedMatchIndex.value] || null);
+const differentDictionaryEntry = computed(() => Boolean(activeMatch.value && form.value.word && identityKey(activeMatch.value.word) !== identityKey(form.value.word)));
+const approximateDictionaryMatch = computed(() => differentDictionaryEntry.value && !matches.value.some(match => identityKey(match.word) === identityKey(form.value.word)));
 const dictionaryCandidates = computed(() => identityKey(form.value.word) === identityKey(activeMatch.value?.word) ? activeMatch.value?.senses || [] : []);
 const dictionaryPronunciations = computed(() => identityKey(form.value.word) === identityKey(activeMatch.value?.word) ? activeMatch.value?.pronunciations || [] : []);
 const alreadyInBook = computed(() => Boolean(existingEntry.value));
@@ -359,6 +369,20 @@ watch(() => form.value.word, () => {
 
 function close() {
   if (!busy.value) emit('update:modelValue', false);
+}
+async function navigateTo(target) {
+  if (busy.value) return;
+  const current = capture(), word = form.value.word;
+  const isCurrent = () => current() && word === form.value.word;
+  navigationError.value = ''; navigating.value = true;
+  try {
+    const failure = await router.push(target);
+    if (isCurrent()) {
+      if (!failure) emit('update:modelValue', false);
+      else navigationError.value = '页面暂时未能打开，请重试';
+    }
+  } catch { if (isCurrent()) navigationError.value = '页面暂时未能打开，请重试'; }
+  finally { if (current()) navigating.value = false; }
 }
 
 function applyMatchToForm(match, preserveEdits = false) {

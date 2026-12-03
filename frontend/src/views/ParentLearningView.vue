@@ -15,13 +15,14 @@
           <router-link :to="`/child/${selectedChild.id}/${mode === 'recurring' ? 'homework' : 'word-study'}`" class="inline-flex items-center min-h-11">{{ mode === 'recurring' ? '查看作业本 →' : '查看今日字词学习 →' }}</router-link>
         </div>
         <RecurringHomeworkPanel ref="recurringPanel" :show-create-button="false" v-if="mode === 'recurring'" :key="selectedChild.id" :child-id="selectedChild.id" :today="calendar.today" @busy="busy = $event" />
-        <WordStudyPlanSettings v-else :key="selectedChild.id" :child-id="selectedChild.id" @busy="busy = $event" />
+        <WordStudyPlanSettings v-else :key="selectedChild.id" :child-id="selectedChild.id" :initial-language="route.query.language" :focus-skill="route.query.skill" @busy="busy = $event" />
       </template>
     </main>
   </div>
 </template>
 <script setup>
 import { onMounted, onBeforeUnmount, ref, watch } from 'vue';
+import { useRoute } from 'vue-router';
 import ParentNavBar from '../components/ParentNavBar.vue';
 import ParentPageHeader from '../components/ParentPageHeader.vue';
 import ParentPageState from '../components/ParentPageState.vue';
@@ -33,6 +34,7 @@ import { useParentChildSelection } from '../composables/useParentChildSelection'
 import { useCalendarStore } from '../stores/calendar';
 import api from '../api/client';
 const props = defineProps({ mode: { type: String, required: true } });
+const route = useRoute();
 const calendar = useCalendarStore();
 const recurringPanel = ref(null);
 const children = ref([]), selectedChild = ref(null), loading = ref(true), error = ref(''), busy = ref(false);

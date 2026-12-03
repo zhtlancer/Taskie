@@ -340,6 +340,7 @@ import { CATEGORIES } from '../utils/wordBook';
 import WordBooksPanel from '../components/WordBooksPanel.vue';
 import WordBookTags from '../components/WordBookTags.vue';
 import { filterBookEntries, bookEntry } from '../utils/wordBookSource';
+import { useLinkedWordEntry } from '../composables/useLinkedWordEntry';
 
 const route = useRoute();
 const router = useRouter();
@@ -378,6 +379,12 @@ function invalidateActions() {
 
 const isLoaded = computed(() => characterStore.isLoadedFor(childId.value));
 const isBookEmpty = computed(() => characterStore.characters.length === 0);
+useLinkedWordEntry({
+  childId: () => childId.value, language: () => activeBook.value === 'zh' ? 'zh' : '',
+  entries: () => characterStore.characters, ready: () => isLoaded.value,
+  loading: () => characterStore.loading, error: () => characterStore.error,
+  open: openDetailModal, missing: () => { actionError.value = '该字词已被移除，请重新查询'; }
+});
 
 const filterOptions = computed(() => [
   { key: 'all', label: '全部', icon: '📚', count: characterStore.totalCount },

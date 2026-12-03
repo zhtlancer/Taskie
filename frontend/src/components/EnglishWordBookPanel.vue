@@ -208,6 +208,7 @@ import { matchesEnglishProgress } from '../utils/englishProgress';
 import { useCalendarStore } from '../stores/calendar';
 import WordBooksPanel from './WordBooksPanel.vue';
 import { filterBookEntries } from '../utils/wordBookSource';
+import { useLinkedWordEntry } from '../composables/useLinkedWordEntry';
 
 const props = defineProps({
   childId: { type: String, required: true }
@@ -240,6 +241,11 @@ const { capture } = useAsyncScope(() => [props.childId, selectedWord.value?.id, 
   importSummary.value = '';
 });
 const isLoaded = computed(() => store.isLoadedFor(props.childId));
+useLinkedWordEntry({
+  childId: () => props.childId, language: () => 'en', entries: () => store.words,
+  ready: () => isLoaded.value, loading: () => store.loading, error: () => store.error,
+  open: openDetail, missing: () => { actionError.value = '该单词已被移除，请重新查询'; }
+});
 
 const filterOptions = computed(() => [
   { key: 'all', label: '全部', icon: '📚', count: store.totalCount },

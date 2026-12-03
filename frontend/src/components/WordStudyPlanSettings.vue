@@ -45,8 +45,12 @@
 
     <div v-else class="grid grid-cols-1 lg:grid-cols-2 gap-4">
       <article
-        v-for="skill in ['recognize', 'write']"
+        v-for="skill in orderedSkills"
         :key="`${language}-${skill}`"
+        :ref="el => { skillCards[skill] = el; }"
+        :data-plan-skill="skill"
+        tabindex="-1"
+        :class="focusedSkill === skill ? 'ring-2 ring-brand-500 dark:ring-brand-400' : ''"
         class="min-w-0 bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-700 p-5 shadow-sm"
       >
         <fieldset :disabled="savingSkill === skill" class="space-y-4 min-w-0">
@@ -195,7 +199,7 @@
 </template>
 
 <script setup>
-import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue';
+import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
 import PageState from './ParentPageState.vue';
 import WordStudyScopeSelector from './WordStudyScopeSelector.vue';
 import api from '../api/client';
@@ -206,14 +210,27 @@ import { useAsyncScope } from '../composables/useAsyncScope';
 import { getToken } from '../utils/session';
 
 const props = defineProps({
-  childId: { type: String, required: true }
+  childId: { type: String, required: true },
+  initialLanguage: { type: [String, Array], default: 'zh' },
+  focusSkill: { type: [String, Array], default: '' }
 });
 
 const emit = defineEmits(['busy']);
 const calendar = useCalendarStore();
 
 const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
-const language = ref('zh');
+const language = ref(props.initialLanguage === 'en' ? 'en' : 'zh');
+const focusedSkill = computed(() => ['recognize', 'write'].includes(props.focusSkill) ? props.focusSkill : '');
+const orderedSkills = computed(() => focusedSkill.value === 'write' ? ['write', 'recognize'] : ['recognize', 'write']);
+const skillCards = {};
+let pendingFocus = Boolean(focusedSkill.value);
+async function focusRequestedSkill() {
+  if (!pendingFocus || loading.value || error.value) return;
+  pendingFocus = false;
+  const current = capture();
+  await nextTick();
+  if (current()) skillCards[focusedSkill.value]?.focus({ preventScroll: false });
+}
 const serverDate = ref('');
 const loading = ref(true);
 const error = ref('');
@@ -252,8 +269,8 @@ const defaultForm = (lang, skill, dateFallback = '') => ({
 });
 
 const forms = ref({
-  recognize: defaultForm('zh', 'recognize'),
-  write: defaultForm('zh', 'write')
+  recognize: defaultForm(language.value, 'recognize'),
+  write: defaultForm(language.value, 'write')
 });
 
 const categoryList = computed(() => (language.value === 'en' ? ENGLISH_CATEGORIES : ZH_CATEGORIES));
@@ -360,6 +377,7 @@ async function load() {
       loadController = null;
       loading.value = false;
       emit('busy', Boolean(savingSkill.value));
+      focusRequestedSkill();
     }
   }
 }
@@ -413,6 +431,13 @@ async function save(skill) {
 }
 
 watch(() => props.childId, load, { flush: 'sync' });
+watch(() => props.initialLanguage, value => {
+  const next = value === 'en' ? 'en' : 'zh';
+  pendingFocus = Boolean(focusedSkill.value);
+  if (next !== language.value) { language.value = next; load(); }
+  else focusRequestedSkill();
+});
+watch(() => props.focusSkill, () => { pendingFocus = Boolean(focusedSkill.value); focusRequestedSkill(); });
 onMounted(() => {
   load();
   window.addEventListener('taskie:data-restored', load);

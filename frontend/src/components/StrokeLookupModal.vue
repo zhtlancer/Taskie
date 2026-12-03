@@ -129,7 +129,7 @@
 
         <!-- 4. Core Action Button: ⭐ 加入生字生词本 / ✅ 已在生字生词本 -->
         <div class="w-full max-w-md mt-6 pt-3 border-t border-slate-100 dark:border-slate-700 flex flex-col items-center">
-          <WordEntryLearningPanel :child-id="childId" language="zh" :text="entry" :refresh="entryRefresh" class="mb-3" @resolved="resolveEntry" @busy="entryBusy = $event" @saved="syncEntry" />
+          <WordEntryLearningPanel :child-id="childId" language="zh" :text="entry" :refresh="entryRefresh" class="mb-3" @resolved="resolveEntry" @busy="entryBusy = $event" @saved="syncEntry" @navigate="navigateTo" />
           <button v-if="chars.length > 1" type="button" :disabled="busy" class="ui-button-secondary mb-3" @click="selectChar(currentChar)">单独查询「{{ currentChar }}」</button>
           <!-- Categories to mark the entry with when it is added -->
           <div v-if="entryReady && !isAlreadyInBook && entry" class="w-full mb-3">
@@ -176,6 +176,7 @@ import UiDialog from './UiDialog.vue';
 import WordEntryLearningPanel from './WordEntryLearningPanel.vue';
 import WordBookSelect from './WordBookSelect.vue';
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue';
+import { useRouter } from 'vue-router';
 import HanziGrid from './HanziGrid.vue';
 import { getCharPinyin, getCharRadical, getCharStrokes, speakHanzi } from '../utils/hanzi';
 import { useCharacterStore } from '../stores/character';
@@ -204,6 +205,21 @@ const props = defineProps({
 const emit = defineEmits(['update:modelValue', 'added', 'switch-query']);
 
 const characterStore = useCharacterStore();
+const router = useRouter();
+async function navigateTo(target) {
+  if (busy.value) return;
+  const serial = submitSerial, child = props.childId, text = entry.value;
+  const current = () => alive && isOpen.value && serial === submitSerial && child === props.childId && text === entry.value;
+  navigating.value = true; clearToast();
+  try {
+    const failure = await router.push(target);
+    if (current()) {
+      if (!failure) isOpen.value = false;
+      else { toastError.value = true; toastMessage.value = '页面暂时未能打开，请重试'; }
+    }
+  } catch { if (current()) { toastError.value = true; toastMessage.value = '页面暂时未能打开，请重试'; } }
+  finally { if (serial === submitSerial) navigating.value = false; }
+}
 const viewportWidth = ref(typeof window !== 'undefined' ? window.innerWidth : 390);
 const gridSize = computed(() => (viewportWidth.value < 380 ? 256 : 300));
 const syncWidth = () => { viewportWidth.value = window.innerWidth; };
@@ -223,7 +239,8 @@ const detectedLanguage = computed(() => composing.value ? '' : lookupQuery(input
 const selectedIndex = ref(0);
 const dynamicStrokes = ref(null);
 const isSubmitting = ref(false), entryBusy = ref(false), entryReady = ref(false), existingEntry = ref(null), entryRefresh = ref(0);
-const busy = computed(() => isSubmitting.value || entryBusy.value);
+const navigating = ref(false);
+const busy = computed(() => isSubmitting.value || entryBusy.value || navigating.value);
 function resolveEntry(value, ready) { existingEntry.value = value; entryReady.value = ready; }
 function syncEntry() { characterStore.fetchCharacters(props.childId); }
 watch(entry, () => { existingEntry.value = null; entryReady.value = false; }, { flush: 'sync' });
@@ -242,6 +259,7 @@ function clearToast() {
 function invalidateSubmission() {
   submitSerial++;
   isSubmitting.value = false;
+  navigating.value = false;
   clearToast();
 }
 
