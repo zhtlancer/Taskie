@@ -96,3 +96,36 @@ test('current endings survive backup restore; genuine v50 upgrades; missing tabl
   const old=mutate(db=>{db.exec("DELETE FROM word_practice_returns; DELETE FROM word_practice_endings; DELETE FROM form_submission_receipts WHERE kind='word-practice-end'; DROP TABLE word_practice_returns; DROP TABLE word_practice_endings");db.pragma('user_version=50');});
   await backup.restore(old);assert.equal(c.db.pragma('user_version',{simple:true}),51);assert.equal(c.tests.get(session.id,c.actor).status,'in_progress');c.valid();
 });
+test('endPreview compares normalized Chinese readings and same-day dedup respects actual answer date on ended carry-over items',async t=>{
+  const c=await fixture(t);
+  const autoPinyin=c.chars.createCharacter({child_id:c.child.id,char:'风',pinyin:null});
+  const numericPinyin=c.chars.createCharacter({child_id:c.child.id,char:'花',pinyin:'hua1'});
+  const changedPinyin=c.chars.createCharacter({child_id:c.child.id,char:'行',pinyin:'xíng'});
+  for(const entry of [autoPinyin,numericPinyin,changedPinyin])c.add(entry);
+  const session=c.start();
+  c.db.prepare("UPDATE characters SET pinyin='háng' WHERE id=?").run(changedPinyin.id);
+  const preview=c.practice.endPreview(session.id,c.actor);
+  assert.equal(preview.items.find(row=>row.text==='风').can_return,true);
+  assert.equal(preview.items.find(row=>row.text==='花').can_return,true);
+  assert.equal(preview.items.find(row=>row.text==='行').can_return,false);
+  assert.match(preview.items.find(row=>row.text==='行').reason,/读音已变化/);
+  const ended=c.end(session);
+  assert.deepEqual(ended.ending.outcomes.map(row=>row.status),['returned','returned','skipped']);
+
+  // Carry-over item queued Day 1, answered Day 2, ended Day 2: must deduplicate on Day 2 (not re-queue).
+  const day1Carry=c.entries[0], day1Unanswered=c.entries[1];
+  c.add(day1Carry);c.add(day1Unanswered);
+  t.mock.timers.setTime(new Date(familyInstant('2026-12-04','09:00:00')).getTime());
+  const next=c.start();
+  const carryIndex=next.items.findIndex(item=>item.source_id===day1Carry.id);
+  c.answer(next,carryIndex,'correct');
+  c.end(next,'discard');
+  const retrySameDay=c.practice.collect(c.child.id,'zh',day1Carry.id,['write']);
+  assert.equal(retrySameDay[0].added,false);assert.equal(retrySameDay[0].status,'completed');
+
+  // On Day 3, that ended item becomes collectible again.
+  t.mock.timers.setTime(new Date(familyInstant('2026-12-05','09:00:00')).getTime());
+  const nextDay=c.practice.collect(c.child.id,'zh',day1Carry.id,['write']);
+  assert.equal(nextDay[0].added,true);assert.equal(nextDay[0].status,'pending');
+  c.valid();
+});

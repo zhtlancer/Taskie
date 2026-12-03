@@ -106,14 +106,19 @@ class WordPracticeService {
   }
   collect(childId, language, entryId, skills) {
     const col = language === 'zh' ? 'character_id' : 'english_word_id', today = getTodayDate();
+    const utcFrom = `${shiftDate(today, -1)}T00:00:00.000Z`, utcTo = `${shiftDate(today, 2)}T00:00:00.000Z`;
     return [...new Set(skills)].map(skill => {
-      let row = this.db.prepare(`SELECT q.id, q.test_id, i.result, t.status test_status, s.earned_date,
+      let row = this.db.prepare(`SELECT q.id, q.test_id, q.queued_date, i.result, i.answered_at, t.status test_status, s.earned_date,
         EXISTS (SELECT 1 FROM word_practice_endings e WHERE e.test_id=q.test_id) ended FROM word_practice_queue q
         LEFT JOIN word_tests t ON t.id = q.test_id LEFT JOIN word_practice_sessions s ON s.test_id = q.test_id
         LEFT JOIN word_test_items i ON i.test_id = q.test_id AND i.source_id = q.${col}
         WHERE q.child_id = ? AND q.${col} = ? AND q.skill = ?
-        AND (q.test_id IS NULL OR (t.status = 'in_progress' AND NOT EXISTS (SELECT 1 FROM word_practice_endings e WHERE e.test_id=t.id)) OR s.earned_date = ? OR q.queued_date = ?)
-        ORDER BY q.created_at, q.rowid LIMIT 1`).get(childId, entryId, skill, today, today);
+        AND (q.test_id IS NULL OR (t.status = 'in_progress' AND NOT EXISTS (SELECT 1 FROM word_practice_endings e WHERE e.test_id=t.id))
+          OR s.earned_date = ? OR q.queued_date = ?
+          OR (EXISTS (SELECT 1 FROM word_practice_endings e WHERE e.test_id=t.id) AND i.answered_at>=? AND i.answered_at<?))
+        ORDER BY q.created_at, q.rowid`).all(childId, entryId, skill, today, today, utcFrom, utcTo)
+        .find(candidate => !candidate.ended || candidate.queued_date === today ||
+          (candidate.answered_at && formatDate(new Date(candidate.answered_at)) === today));
       const added = !row;
       if (!row) {
         if (this.db.prepare("SELECT COUNT(*) n FROM word_practice_queue WHERE child_id = ? AND language = ? AND test_id IS NULL").get(childId, language).n >= 400) throw fail(400, '待练清单已满，请先完成或整理已有字词');
@@ -211,8 +216,12 @@ class WordPracticeService {
       let reason='';
       if (!entry || entry.child_id!==test.child_id) reason='原词条已删除';
       else if ((entry.char || entry.word)!==item.text) reason='原词条已改名，请重新查询后收集';
-      else if (test.language==='zh' && entry.pinyin!==item.pinyin) reason='原词条读音已变化，请重新查询后收集';
-      else { try { wordTestSnapshot(entry,test.language,entry.pinyin,[]); } catch { reason='当前词条无法练习，请补全拼音或释义后重新收集'; } }
+      else {
+        try {
+          const snapshot = wordTestSnapshot(entry, test.language, entry.pinyin, []);
+          if (test.language === 'zh' && snapshot.pinyin !== item.pinyin) reason = '原词条读音已变化，请重新查询后收集';
+        } catch { reason='当前词条无法练习，请补全拼音或释义后重新收集'; }
+      }
       return {id:item.id,text:item.text,can_return:!reason,reason};
     });
     const revision=createHash('sha256').update(JSON.stringify({answered_count:test.answered_count,items})).digest('hex');
