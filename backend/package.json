@@ -13,7 +13,7 @@
   "type": "commonjs",
   "overrides": {
     "@fastify/static": {
-      "glob": "^14.0.3"
+      "glob": "^14.0.7"
     }
   },
   "dependencies": {

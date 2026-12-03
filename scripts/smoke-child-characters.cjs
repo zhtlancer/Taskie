@@ -268,12 +268,15 @@ async function main() {
         await push(`/child/${child.id}/today`);
         await page.getByTitle('查字 / 查词', { exact: true }).click();
         todayModal = page.getByRole('dialog', { name: '查字 / 查词', exact: true });
-        await api('POST', '/characters', { child_id: child.id, char: '风', pinyin: 'fēng' });
-        await page.route('**/api/characters', route => route.request().method() === 'POST'
-          ? route.fulfill({ status: 409, json: { error: '该字词已在生字生词本中，请勿重复添加' } })
-          : route.continue(), { times: 1 });
         await todayModal.getByRole('textbox').fill('风');
+        // Resolve the initial lookup before another device adds the same entry.
+        // Adding first correctly hides this button, so it cannot test a save race.
+        await todayModal.getByRole('button', { name: /加入生字生词本/ }).waitFor();
+        await api('POST', '/characters', { child_id: child.id, char: '风', pinyin: 'fēng' });
+        const duplicateResponse = page.waitForResponse(response => response.request().method() === 'POST' &&
+          response.url().endsWith('/api/characters') && response.request().postDataJSON()?.char === '风');
         await todayModal.getByRole('button', { name: /加入生字生词本/ }).click();
+        assert.equal((await duplicateResponse).status(), 409, 'the real server rejects the concurrent duplicate');
         await todayModal.getByText('该字词已在生字生词本中，请勿重复添加', { exact: true }).waitFor();
         await todayModal.getByText('已在生字生词本', { exact: true }).waitFor();
         await page.keyboard.press('Escape');
