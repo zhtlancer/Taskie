@@ -48,8 +48,10 @@ async function main(){
         await report.getByText('实际作答 29 次',{exact:true}).waitFor();await report.getByText('练习项目 28 项',{exact:true}).waitFor();
         await report.getByText('当前已完成 27 组 · 提前结束 1 组 · 仍在进行 1 组',{exact:true}).waitFor();
         assert.equal(await report.locator('[data-history-group]').count(),20);assert.equal(await report.locator('[data-history-weak]').count(),20);
-        await modal.getByRole('button',{name:'下一页分组',exact:true}).click();await modal.getByText('分组第 2 / 2 页',{exact:true}).waitFor();assert.equal(await report.locator('[data-history-group]').count(),9);
-        await modal.getByRole('button',{name:'下一页薄弱项',exact:true}).click();await modal.getByText('薄弱项第 2 / 2 页',{exact:true}).waitFor();assert.equal(await report.locator('[data-history-weak]').count(),7);
+        fail=true;await modal.getByRole('button',{name:'下一页分组',exact:true}).click();await modal.getByRole('alert').filter({hasText:'历史读取暂不可用'}).waitFor();
+        fail=false;await modal.getByRole('button',{name:'下一页薄弱项',exact:true}).click();await modal.getByText('薄弱项第 2 / 2 页',{exact:true}).waitFor();await modal.getByText('分组第 1 / 2 页',{exact:true}).waitFor();assert.equal(await report.locator('[data-history-weak]').count(),7);assert.equal(await report.locator('[data-history-group]').count(),20);
+        fail=true;await modal.getByLabel('历史语言筛选',{exact:true}).selectOption('en');await modal.getByRole('button',{name:'查询加练历史',exact:true}).click();await modal.getByRole('alert').filter({hasText:'历史读取暂不可用'}).waitFor();
+        fail=false;await modal.getByLabel('历史语言筛选',{exact:true}).selectOption('all');await modal.getByRole('button',{name:'下一页分组',exact:true}).click();await modal.getByText('分组第 2 / 2 页',{exact:true}).waitFor();await modal.getByText('薄弱项第 2 / 2 页',{exact:true}).waitFor();assert.equal(await report.locator('[data-history-group]').count(),9);assert.equal(await report.locator('[data-history-weak]').count(),7);
         await modal.getByLabel('历史语言筛选',{exact:true}).selectOption('en');await modal.getByLabel('历史技能筛选',{exact:true}).selectOption('write');
         await modal.getByText(/筛选条件已修改/).waitFor();await report.getByText('实际作答 29 次',{exact:true}).waitFor();
         await modal.getByRole('button',{name:'查询加练历史',exact:true}).click();await report.getByText('实际作答 1 次',{exact:true}).waitFor();

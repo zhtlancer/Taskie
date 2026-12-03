@@ -99,12 +99,17 @@ async function load(query){
   finally{if(current() && request===serial)loading.value=false;}
 }
 function apply(){
-  rangeError.value=validateStatsRange(form.from,form.to) || (form.to>today.value ? '结束日期不能晚于今天' : '');
+  rangeError.value=validateStatsRange(form.from,form.to) || (today.value && form.to>today.value ? '结束日期不能晚于今天' : '');
   if(!rangeError.value)load({...criteria(),page:1,weak_page:1});
 }
 function preset(days){if(!today.value)return;form.from=addDays(today.value,1-days);form.to=today.value;apply();}
 function reload(){if(!loading.value)load({...applied});}
-function page(kind,step){if(loading.value || dirty.value)return;load({...applied,[kind==='weak'?'weak_page':'page']:(kind==='weak'?data.value.weak.page:data.value.groups.page)+step});}
+function page(kind,step){
+  if(loading.value || dirty.value || !data.value)return;
+  load({from:data.value.from,to:data.value.to,language:data.value.language,skill:data.value.skill,
+    page:data.value.groups.page,weak_page:data.value.weak.page,
+    [kind==='weak'?'weak_page':'page']:(kind==='weak'?data.value.weak.page:data.value.groups.page)+step});
+}
 load(applied);
 onBeforeUnmount(()=>{serial++;controller?.abort();});
 </script>
