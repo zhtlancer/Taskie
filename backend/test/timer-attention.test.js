@@ -20,11 +20,13 @@ async function fixture(t){
 }
 test('thirty-minute reminders are durable, do not count as activity, never burst on delayed ticks and stop on pause',async t=>{
   const c=await fixture(t);c.study.start(c.task.id);const start=Date.now();
-  assert.equal(c.attention.due().length,0);c.advance(REMINDER_MS);
+  assert.equal(c.attention.due().length,0);assert.equal(c.attention.status(c.child.id).reminder_task_id,null);c.advance(REMINDER_MS);
   assert.deepEqual(c.attention.due().map(e=>e.type),['timer-reminder']);assert.equal(c.attention.due().length,0);
+  assert.equal(c.attention.status(c.child.id).reminder_task_id,c.task.id);
   assert.equal(c.attention.row(c.child.id).last_activity_at,start);
   c.advance(REMINDER_MS*2+500);assert.equal(c.attention.due().length,1);
   c.timers.pauseCurrent(c.child.id);c.advance(REMINDER_MS);assert.equal(c.attention.due().length,0);
+  assert.equal(c.attention.status(c.child.id).reminder_task_id,null);
 });
 test('shared actual interaction extends idle cutoff; polling and notifications do not, cutoff ends the session without completion or rewards',async t=>{
   const c=await fixture(t);c.study.start(c.task.id);const start=Date.now();

@@ -108,6 +108,15 @@ async function main(){
             await picker.getByRole('button',{name:'关闭',exact:true}).click();
             await picker.waitFor({state:'detached'});
           }finally{releaseTimer();await page.unroute(`**/api/children/${child.id}/current-timer`,delayTimer);}
+          // A delayed poll status for another task must not reopen or pause the current task.
+          taskStudyService.start(task.id);
+          const stalePoll=route=>route.fulfill({status:200,json:{server_now:Date.now(),last_activity_at:Date.now(),next_reminder_at:Date.now()+60000,idle_deadline:Date.now()+7200000,last_reminder_at:Date.now(),reminder_task_id:'stale-poll-task',stopped_at:null,stopped_task_id:null}});
+          await page.route(`**/api/children/${child.id}/timer-attention`,stalePoll,{times:1});
+          const staleDone=page.waitForResponse(res=>res.url().includes('/timer-attention'));
+          await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+          await staleDone;await page.waitForLoadState('networkidle');
+          assert.equal(await reminder.count(),0,'delayed poll status for another task does not open reminder');
+          assert.equal(timersService.running(child.id)?.id,task.id,'delayed poll status does not pause current task');
         }
         // Start a separate session then simulate the persisted server inactivity deadline.
         taskStudyService.start(task.id);const session=c.db.prepare('SELECT * FROM homework_sessions WHERE task_id=? AND ended_at IS NULL').get(task.id);

@@ -52,6 +52,7 @@ class TimerAttentionService {
     this.expire(childId);const row=this.row(childId);
     return {server_now:Date.now(),last_activity_at:row?.last_activity_at || null,next_reminder_at:row?.next_reminder_at || null,
       idle_deadline:row?.timer_key?row.last_activity_at+IDLE_MS:null,last_reminder_at:row?.timer_key?row.last_reminder_at:null,
+      reminder_task_id:row?.timer_key && row.last_reminder_at?JSON.parse(row.timer_key)[1]:null,
       stopped_at:row?.stopped_at || null,stopped_task_id:row?.stopped_task_id || null};
   }
   due(now=Date.now()){

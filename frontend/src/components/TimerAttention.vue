@@ -5,7 +5,7 @@
       <p v-if="restError" role="alert" class="mt-3 text-sm text-rose-600 dark:text-rose-300">{{ restError }}</p>
       <div class="mt-5 flex flex-wrap justify-end gap-3">
         <button type="button" class="ui-button-secondary" :disabled="restBusy" @click="dismiss">{{ noticeKind==='idle-stop' ? '知道了' : '继续学习' }}</button>
-        <button v-if="noticeKind==='timer-reminder'" type="button" class="ui-button-primary" :disabled="restBusy || store.busy" @click="takeRest">休息一下</button>
+        <button v-if="noticeKind==='timer-reminder' && reminderTarget" type="button" class="ui-button-primary" :disabled="restBusy || store.busy" @click="takeRest">休息一下</button>
       </div>
     </UiDialog>
     <TimerReminderSettings v-if="open" :child-id="childId" @close="$emit('close')" @busy="busy=$event" />
@@ -25,8 +25,8 @@ import {playRestEnd} from '../utils/sound';
 import api from '../api/client';
 const props=defineProps({childId:String,open:Boolean});
 const emit=defineEmits(['close']);
-const store=useRunningTimerStore(),rest=useRestStore(),notice=ref(''),noticeKind=ref(''),busy=ref(false),restBusy=ref(false),restError=ref('');
-let poll,activityTimeout,lastSent=0,controller,readSerial=0,lastStop=0,lastReminder=0,pendingReminder=0,pendingStop=0,noticeVersion=0,reminderTarget;
+const store=useRunningTimerStore(),rest=useRestStore(),notice=ref(''),noticeKind=ref(''),busy=ref(false),restBusy=ref(false),restError=ref(''),reminderTarget=ref(null);
+let poll,activityTimeout,lastSent=0,controller,readSerial=0,lastStop=0,lastReminder=0,pendingReminder=0,pendingStop=0,noticeVersion=0;
 const reminderKey=()=>`taskie_timer_reminder_seen_${props.childId}_${getDataGeneration() || 'initial'}`;
 const seenReminder=()=>{try{return Number(sessionStorage.getItem(reminderKey())) || 0;}catch{return 0;}};
 const stopKey=id=>`taskie_timer_stop_seen_${id}`;
@@ -34,33 +34,33 @@ const seenStop=id=>{try{return Number(localStorage.getItem(stopKey(id))) || 0;}c
 function dismiss(){
   if(pendingStop){try{localStorage.setItem(stopKey(props.childId),String(pendingStop));}catch{} pendingStop=0;}
   notice.value='';
-  noticeKind.value='';restError.value='';noticeVersion++;
+  noticeKind.value='';reminderTarget.value=null;restError.value='';noticeVersion++;
 }
 async function remind(current){
   const version=noticeVersion;
   const played=await playRestEnd({soft:true,current:()=>current() && version===noticeVersion && Boolean(notice.value)});
   if(current() && version===noticeVersion && notice.value && !played)notice.value+=' 声音未能启动，可在计时提醒设置中试听并解锁声音。';
 }
-const {capture}=useAsyncScope(()=>[props.childId],()=>{notice.value='';noticeKind.value='';noticeVersion++;lastStop=0;lastReminder=0;pendingReminder=0;pendingStop=0;reminderTarget=null;restError.value='';emit('close');});
+const {capture}=useAsyncScope(()=>[props.childId],()=>{notice.value='';noticeKind.value='';noticeVersion++;lastStop=0;lastReminder=0;pendingReminder=0;pendingStop=0;reminderTarget.value=null;restError.value='';emit('close');});
 async function showReminder(at,current,taskId=null){
   if(!at || at<=Math.max(lastReminder,seenReminder(),pendingReminder) || noticeKind.value==='idle-stop')return;
   pendingReminder=at;
   try{
     let timer=store.childId===props.childId ? store.timer : null;
-    if(!timer?.timer_running || (taskId && timer.id!==taskId)){
+    if(taskId && (!timer?.timer_running || timer.id!==taskId)){
       try{timer=(await api.getCurrentTimer(props.childId,undefined,{silentError:true})).timer;}catch{return;}
     }
     if(!current() || noticeKind.value==='idle-stop' || at<=Math.max(lastReminder,seenReminder()))return;
-    if(!timer?.timer_running || (taskId && timer.id!==taskId))return;
+    if(taskId && (!timer?.timer_running || timer.id!==taskId))return;
     lastReminder=at;try{sessionStorage.setItem(reminderKey(),String(at));}catch{}
-    reminderTarget=restTarget(timer);
+    reminderTarget.value=taskId ? restTarget(timer) : null;
     noticeVersion++;noticeKind.value='timer-reminder';restError.value='';
     notice.value='已计时 30 分钟，请确认仍在学习，或暂停休息一下。';remind(current);
   }finally{if(pendingReminder===at)pendingReminder=0;}
 }
 async function takeRest(){
-  if(restBusy.value || store.busy)return;
-  const current=capture(),target=reminderTarget;restBusy.value=true;restError.value='';
+  if(restBusy.value || store.busy || !reminderTarget.value)return;
+  const current=capture(),target=reminderTarget.value;restBusy.value=true;restError.value='';
   try{
     let fresh;
     try{fresh=(await api.getCurrentTimer(props.childId,undefined,{silentError:true})).timer;}
@@ -86,7 +86,7 @@ function applyStatus(result,current){
     notice.value='连续两小时无操作，本次作业计时已自动结束，用时已保存；任务仍待完成。';store.refresh(props.childId);
   }
   if(result.last_reminder_at && result.last_reminder_at!==lastReminder && result.server_now-result.last_reminder_at<120000){
-    showReminder(result.last_reminder_at,current);
+    showReminder(result.last_reminder_at,current,result.reminder_task_id || null);
   }
 }
 async function load(){
