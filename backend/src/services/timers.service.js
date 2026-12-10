@@ -69,7 +69,15 @@ class TimersService {
       .prepare(`SELECT id, title, subject, ${date}, timer_started_at, timer_elapsed_seconds FROM ${table} WHERE child_id = ? AND timer_started_at IS NOT NULL`).all(childId)
       .map(row => ({ kind, id: row.id, title: row.title, subject: row.subject, date: row.date, started_at: row.timer_started_at, timer_seconds: timerSeconds(row, now) })));
     const timer = [...sessions, ...timers].sort((a, b) => b.started_at.localeCompare(a.started_at))[0];
-    return timer ? { ...timer, timer_running: true } : null;
+    if(!timer)return null;
+    // The reminder displays task lifetime time, distinct from this session's clock.
+    let totalSeconds=timer.timer_seconds;
+    if(timer.kind==='session'){
+      const saved=this.db.prepare('SELECT COALESCE(SUM(duration_seconds),0) seconds FROM homework_sessions WHERE task_id=? AND id!=?').get(timer.id,timer.session_id);
+      const task=this.db.prepare('SELECT homework_legacy_seconds FROM daily_tasks WHERE id=?').get(timer.id);
+      totalSeconds+=(task?.homework_legacy_seconds || 0)+saved.seconds;
+    }
+    return { ...timer, timer_running: true, total_seconds:totalSeconds };
   }
 
   // Every start records the child's latest timer: a daily task (its study session or its plain

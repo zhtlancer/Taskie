@@ -29,6 +29,12 @@ class PushService {
   ensure(){if(!this.state){this.state={vapid:webpush.generateVAPIDKeys(),subscriptions:[]};this.save();}return this.state;}
   save(){fs.mkdirSync(path.dirname(this.file),{recursive:true});fs.writeFileSync(this.file+'.tmp',JSON.stringify(this.state),{mode:0o600});fs.renameSync(this.file+'.tmp',this.file);}
   key(){return this.ensure().vapid.publicKey;}
+  status(childId,endpoint,deviceHash){
+    if(typeof endpoint!=='string' || !endpoint || endpoint.length>4096)throw fail('推送订阅无效');
+    const hash=digest(endpoint);
+    const rows=(this.state?.subscriptions || []).filter(row=>row.child_id===childId && row.endpoint_hash===hash && row.device_hash===deviceHash);
+    return {status:rows.some(row=>this.valid(row))?'active':rows.length?'expired':'off'};
+  }
   valid(row){
     const epoch=this.db.prepare("SELECT value FROM settings WHERE key='auth_epoch'").get()?.value;
     const child=this.db.prepare('SELECT session_epoch FROM children WHERE id=?').get(row.child_id);
@@ -56,7 +62,7 @@ class PushService {
     await Promise.all(state.subscriptions.filter(row=>row.child_id===event.child_id && this.valid(row)).map(async row=>{
       const payload={type:event.type,child_id:event.child_id,task_id:event.task_id,at:event.at,
         title:event.type==='idle-stop'?'作业计时已自动结束':'作业计时提醒',
-        body:event.type==='idle-stop'?'连续两小时无操作，已保存计时，任务仍待完成。':'已计时 30 分钟，请确认仍在学习，或暂停休息一下。'};
+        body:event.type==='idle-stop'?'连续两小时无操作，已保存计时，任务仍待完成。':'学习已持续一段时间，请确认仍在学习，或暂停休息一下。'};
       const record=this.db.prepare('SELECT id FROM homework_records WHERE daily_task_id=?').get(event.task_id);
       payload.url=`/child/${encodeURIComponent(event.child_id)}/today?${record?'homework':'study'}=${encodeURIComponent(record?.id || event.task_id)}`;
       try{await this.send(row.subscription,JSON.stringify(payload),{TTL:120,urgency:'high',timeout:8000,

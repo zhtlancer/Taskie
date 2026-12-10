@@ -29,8 +29,10 @@ async function main(){
             createGain(){return {gain:param,connect(){}};}
           }
           window.AudioContext=Audio;
+          window.__pushPermission='default';window.__hasSubscription=false;
+          Object.defineProperty(Notification,'permission',{configurable:true,get:()=>window.__pushPermission});
           const sub={...subscription,toJSON(){return subscription;}};
-          const reg={pushManager:{subscribe:async()=>{window.__subGesture=navigator.userActivation.isActive;return sub;},getSubscription:async()=>sub}};
+          const reg={pushManager:{subscribe:async()=>{window.__subGesture=navigator.userActivation.isActive;window.__pushPermission='granted';window.__hasSubscription=true;return sub;},getSubscription:async()=>window.__hasSubscription?sub:null}};
           navigator.serviceWorker.register=async()=>reg;navigator.serviceWorker.getRegistration=async()=>reg;
           Object.defineProperty(navigator.serviceWorker,'ready',{value:Promise.resolve(reg)});
         },{token,theme,subscription});
@@ -40,20 +42,44 @@ async function main(){
         if(width<1024)await page.getByRole('button',{name:'更多学习功能',exact:true}).click();
         await page.getByRole('button',{name:'计时提醒设置',exact:true}).click();
         const settings=page.getByRole('dialog',{name:'计时提醒设置',exact:true});
+        await settings.locator('[data-push-state]').filter({hasText:'未开启'}).waitFor();
         await settings.getByRole('button',{name:'开启本设备系统通知',exact:true}).click();
         await settings.getByText(/系统通知已开启/).waitFor();assert.equal(await page.evaluate(()=>window.__subGesture),true);
         assert.equal(c.app.pushService.state.subscriptions.filter(row=>row.child_id===child.id).length,1);
+        await settings.locator('[data-push-permission]').filter({hasText:'已允许'}).waitFor();
+        await settings.locator('[data-push-state]').filter({hasText:'已开启'}).waitFor();
         await settings.getByRole('button',{name:'试听轻声提醒',exact:true}).click();await settings.getByText(/轻声提醒已播放/).waitFor();
         assert.ok(await page.evaluate(()=>window.__notes>=6));
         const fit=await settings.evaluate(el=>({w:el.clientWidth,s:el.scrollWidth,buttons:[...el.querySelectorAll('button')].map(e=>e.getBoundingClientRect().height)}));assert.ok(fit.s<=fit.w+1);assert.ok(fit.buttons.every(h=>h>=44));
         await settings.screenshot({path:`/tmp/taskie-timer-settings-${width}-${theme}.png`});
         await settings.getByRole('button',{name:'关闭本设备对此孩子的通知',exact:true}).click();await settings.getByText(/系统通知已关闭/).waitFor();
         assert.equal(c.app.pushService.state.subscriptions.filter(row=>row.child_id===child.id).length,0);
-        await settings.getByRole('button',{name:'开启本设备系统通知',exact:true}).click();await settings.getByText(/系统通知已开启/).waitFor();await page.keyboard.press('Escape');
+        await settings.locator('[data-push-state]').filter({hasText:'未开启'}).waitFor();
+        await settings.getByRole('button',{name:'开启本设备系统通知',exact:true}).click();await settings.getByText(/系统通知已开启/).waitFor();
+        if(width===390){
+          await page.keyboard.press('Escape');await page.getByRole('button',{name:'更多学习功能',exact:true}).click();await page.getByRole('button',{name:'计时提醒设置',exact:true}).click();
+          await settings.locator('[data-push-state]').filter({hasText:'已开启'}).waitFor();
+          c.app.pushService.state.subscriptions=c.app.pushService.state.subscriptions.filter(row=>row.child_id!==child.id);c.app.pushService.save();
+          await settings.getByRole('button',{name:'刷新通知状态',exact:true}).click();await settings.locator('[data-push-state]').filter({hasText:'订阅已失效'}).waitFor();
+          await settings.getByRole('button',{name:'开启本设备系统通知',exact:true}).click();await settings.locator('[data-push-state]').filter({hasText:'已开启'}).waitFor();
+          await page.evaluate(()=>window.__pushPermission='denied');
+          await settings.getByRole('button',{name:'刷新通知状态',exact:true}).click();await settings.locator('[data-push-state]').filter({hasText:'被阻止'}).waitFor();
+          assert.equal(await settings.getByRole('button',{name:'开启本设备系统通知',exact:true}).isDisabled(),true);
+          await page.evaluate(()=>window.__pushPermission='granted');
+          await settings.getByRole('button',{name:'刷新通知状态',exact:true}).click();await settings.locator('[data-push-state]').filter({hasText:'已开启'}).waitFor();
+          const statusUrl=`**/api/children/${child.id}/push-subscription/status`;
+          await page.route(statusUrl,r=>r.fulfill({status:503,json:{error:'状态读取失败'}}),{times:1});
+          await settings.getByRole('button',{name:'刷新通知状态',exact:true}).click();await settings.locator('[data-push-state]').filter({hasText:'未确认'}).waitFor();await settings.getByRole('alert').filter({hasText:'状态读取失败'}).waitFor();
+          await settings.getByRole('button',{name:'刷新通知状态',exact:true}).click();await settings.locator('[data-push-state]').filter({hasText:'已开启'}).waitFor();
+        }
+        await page.keyboard.press('Escape');
         const running=page.getByRole('region',{name:'正在计时',exact:true});
         await running.getByRole('button').first().click();
         const study=page.getByRole('dialog',{name:'分次学习',exact:true});
         const draft=study.getByPlaceholder(/例如：写完第一部分/);await draft.fill('提醒前未保存的进展');
+        const hourAgo=new Date(Date.now()-3600000).toISOString();
+        c.db.prepare('UPDATE homework_sessions SET timer_started_at=?,started_at=? WHERE task_id=? AND ended_at IS NULL').run(hourAgo,hourAgo,task.id);
+        attention.sync(child.id);
         // Trigger after editing: status reads while opening the study route must
         // not deliver the reminder before the draft has been focused and typed.
         c.db.prepare('UPDATE timer_attention SET next_reminder_at=? WHERE child_id=?').run(Date.now()-1,child.id);
@@ -61,6 +87,13 @@ async function main(){
         const dispatch=event=>page.evaluate(event=>navigator.serviceWorker.dispatchEvent(new MessageEvent('message',{data:{type:'taskie-timer-event',event:event.type,child_id:event.child_id,task_id:event.task_id,at:event.at}})),event);
         await dispatch(event);
         const reminder=page.getByRole('dialog',{name:'学习休息提醒',exact:true});await reminder.waitFor();
+        assert.equal(await reminder.locator('[data-reminder-task]').innerText(),'数学 · 提醒作业');
+        assert.match(await reminder.locator('[data-reminder-duration]').innerText(),/1 小时/);
+        const contrast=await reminder.locator('[data-reminder-task]').evaluate(el=>{
+          const luminance=color=>{const rgb=color.match(/[\d.]+/g).slice(0,3).map(n=>{const v=Number(n)/255;return v<=0.04045?v/12.92:((v+0.055)/1.055)**2.4;});return rgb[0]*0.2126+rgb[1]*0.7152+rgb[2]*0.0722;};
+          const text=luminance(getComputedStyle(el).color),background=luminance(getComputedStyle(el.parentElement).backgroundColor);
+          return (Math.max(text,background)+0.05)/(Math.min(text,background)+0.05);
+        });assert.ok(contrast>=4.5,'task detail text must remain readable in both themes');
         const rect=await reminder.boundingBox(),viewport=page.viewportSize();
         assert.ok(Math.abs(rect.x+rect.width/2-viewport.width/2)<=2,'reminder horizontally centered');
         assert.ok(Math.abs(rect.y+rect.height/2-viewport.height/2)<=2,'reminder vertically centered on phones and tablets');

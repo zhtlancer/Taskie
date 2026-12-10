@@ -28,6 +28,34 @@ test('thirty-minute reminders are durable, do not count as activity, never burst
   c.timers.pauseCurrent(c.child.id);c.advance(REMINDER_MS);assert.equal(c.attention.due().length,0);
   assert.equal(c.attention.status(c.child.id).reminder_task_id,null);
 });
+test('running reminder time sums saved sessions and legacy totals while excluding pauses',async t=>{
+  const c=await fixture(t);
+  c.study.start(c.task.id);c.advance(20*60000);
+  const first=c.study.details(c.task.id).active.id;c.study.finish(c.task.id,first,{},'child');
+  c.db.prepare('UPDATE daily_tasks SET homework_legacy_seconds=300 WHERE id=?').run(c.task.id);
+  c.advance(10*60000);c.study.start(c.task.id);c.advance(60*60000);
+  const before=c.db.prepare('SELECT COUNT(*) n FROM homework_sessions').get().n;
+  const timer=c.timers.running(c.child.id);
+  assert.equal(timer.timer_seconds,3600);assert.equal(timer.total_seconds,5100);assert.equal(timer.title,c.task.title);
+  assert.equal(c.db.prepare('SELECT COUNT(*) n FROM homework_sessions').get().n,before,'reading totals never creates sessions');
+});
+test('subscription status is read-only and scoped to child, endpoint, current device and authorization epoch',async t=>{
+  const c=await fixture(t),file=c.app.pushService.file;
+  assert.equal((await c.call('POST','push-subscription/status',{endpoint:c.sub.endpoint})).json().status,'off');
+  assert.equal(fs.existsSync(file),false,'status never creates delivery credentials');
+  await c.call('POST','push-subscription',{subscription:c.sub});
+  assert.equal((await c.call('POST','push-subscription/status',{endpoint:c.sub.endpoint})).json().status,'active');
+  assert.equal((await c.call('POST','push-subscription/status',{endpoint:c.sub.endpoint},{role:'child',child_id:c.other.id,epoch:c.app.sessionEpoch()})).statusCode,403);
+  assert.equal((await c.call('POST','push-subscription/status',{endpoint:c.sub.endpoint},c.actor,{cookie:'taskie_device=other-browser'})).json().status,'off');
+  const otherStatus=await c.rawInject({method:'POST',url:`/api/children/${c.other.id}/push-subscription/status`,payload:{endpoint:c.sub.endpoint},headers:{authorization:'Bearer '+c.app.jwt.sign({role:'parent',epoch:c.app.sessionEpoch()})}});
+  assert.equal(otherStatus.statusCode,200);assert.equal(otherStatus.json().status,'off');
+  const bytes=fs.readFileSync(file,'utf8');
+  c.db.prepare("UPDATE children SET session_epoch='new-pin' WHERE id=?").run(c.child.id);
+  const parent={role:'parent',epoch:c.app.sessionEpoch()};
+  assert.equal((await c.call('POST','push-subscription/status',{endpoint:c.sub.endpoint},parent)).json().status,'expired');
+  assert.equal(fs.readFileSync(file,'utf8'),bytes,'status never prunes or rewrites subscriptions');
+  assert.equal((await c.call('POST','push-subscription/status',{},parent)).statusCode,400);
+});
 test('shared actual interaction extends idle cutoff; polling and notifications do not, cutoff ends the session without completion or rewards',async t=>{
   const c=await fixture(t);c.study.start(c.task.id);const start=Date.now();
   c.advance(60*60000);assert.equal((await c.call('GET','timer-attention')).statusCode,200);

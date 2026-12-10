@@ -244,6 +244,11 @@ function buildApp(opts = {}) {
     timerAttentionService.touch(request.params.id);return timerAttentionService.status(request.params.id);
   }));
   fastify.get('/api/children/:id/push-key',async request=>{reminderChild(request);return {public_key:pushService.key(),delivery_error:pushService.lastError || ''};});
+  // Read-only POST keeps the delivery endpoint out of query strings and access logs.
+  fastify.post('/api/children/:id/push-subscription/status',async request=>backupService.exclusive(()=>{
+    fastify.requireCurrentSession(request);reminderChild(request);
+    return pushService.status(request.params.id,request.body?.endpoint,pushHash(request));
+  }));
   fastify.post('/api/children/:id/push-subscription',write(fastify,request=>{
     reminderChild(request);
     return pushService.subscribe(request.params.id,request.body?.subscription,request.user,pushHash(request));

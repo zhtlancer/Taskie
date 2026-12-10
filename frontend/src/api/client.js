@@ -209,6 +209,7 @@ export const api = {
   getTimerAttention: (childId, signal) => get(`/children/${childId}/timer-attention`, undefined, signal, {silentError:true,preserveError:true}),
   touchTimerActivity: (childId, generation) => post(`/children/${childId}/timer-activity`, {}, formOptions(generation)),
   getPushKey: childId => get(`/children/${childId}/push-key`, undefined, undefined, {silentError:true,preserveError:true}),
+  getPushSubscriptionStatus: (childId, endpoint, signal) => post(`/children/${childId}/push-subscription/status`, {endpoint}, {signal,silentError:true,preserveError:true}),
   subscribePush: (childId, subscription, generation) => post(`/children/${childId}/push-subscription`, {subscription}, formOptions(generation)),
   unsubscribePush: (childId, endpoint, generation) => request('delete', `/children/${childId}/push-subscription`, {endpoint}, undefined, undefined, formOptions(generation)),
   previewWordPracticeHistoryCollection: (childId, data, signal) => post(`/children/${childId}/word-practice-history/collect-preview`, data, { signal, silentError:true, preserveError:true }),
