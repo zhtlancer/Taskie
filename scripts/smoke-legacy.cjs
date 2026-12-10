@@ -52,6 +52,12 @@ async function main() {
     const sessions = c.service.details(c.id).sessions;
     for (const [minutes, reason, expected] of [[10, '核实后改为十分钟', 600], [0, '核实旧累计应归零', 0]]) {
       await modal.getByRole('button', { name: '更正旧累计用时', exact: true }).click();
+      if (minutes === 10) {
+        await modal.getByLabel('旧累计用时（分钟）', { exact: true }).fill('');
+        assert.equal(await modal.getByRole('button', { name: '保存旧累计更正', exact: true }).isDisabled(), true, 'empty legacy input disables save');
+        await modal.getByRole('button', { name: '恢复原值', exact: true }).click();
+        assert.equal(await modal.getByRole('button', { name: '保存旧累计更正', exact: true }).isDisabled(), false, 'resetting legacy input re-enables save');
+      }
       await modal.getByLabel('旧累计用时（分钟）', { exact: true }).fill(String(minutes));
       await modal.getByLabel('更正原因', { exact: true }).fill(reason);
       await modal.getByRole('button', { name: '保存旧累计更正', exact: true }).click();

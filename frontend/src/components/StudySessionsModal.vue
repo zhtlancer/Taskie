@@ -15,7 +15,7 @@
             <p class="text-xs text-slate-500 dark:text-slate-400">当前旧累计 {{ formatDuration(study.legacy_seconds) }}。仅更正旧累计，不修改分次学习、积分或完成状态；允许归零。</p>
             <StudyDurationInput v-model="legacyEdit.minutes" :original-seconds="legacyEdit.expected" label="旧累计用时" :disabled="busy" />
             <label class="block">更正原因<textarea v-model="legacyEdit.reason" maxlength="500" required :disabled="busy" rows="2" class="mt-1 w-full rounded-xl border p-3" /></label>
-            <button :disabled="busy" class="rounded-xl bg-indigo-600 px-4 py-3 text-white disabled:opacity-50">保存旧累计更正</button>
+            <button :disabled="busy || legacySeconds === null" class="rounded-xl bg-indigo-600 px-4 py-3 text-white disabled:opacity-50">保存旧累计更正</button>
             <button type="button" :disabled="busy" class="px-4 py-3" @click="legacyEdit = null">取消</button>
           </form>
           <details v-if="study.legacy_corrections?.length">
@@ -126,6 +126,7 @@ const closeRestoredForm = () => { manualAttempt = null; manualOpen.value = false
 onMounted(() => window.addEventListener('taskie:data-restored', closeRestoredForm));
 onUnmounted(() => window.removeEventListener('taskie:data-restored', closeRestoredForm));
 const legacyEdit = ref(null);
+const legacySeconds = computed(() => legacyEdit.value ? studyMinutesToSeconds(legacyEdit.value.minutes) : null);
 const today = computed(() => calendar.today);
 const dateOf = iso => businessDate(Date.parse(iso), calendar.timeZone);
 watch(today, date => { if (!props.asParent) manualDate.value = date; });
@@ -177,8 +178,8 @@ function openLegacy() {
   legacyEdit.value = { minutes: study.value.legacy_seconds / 60, expected: study.value.legacy_seconds, reason: '' };
 }
 async function saveLegacy() {
-  if (!legacyEdit.value) return;
-  await act(() => studyApi.legacy({ duration_seconds: Math.round(legacyEdit.value.minutes * 60), expected_old_seconds: legacyEdit.value.expected, reason: legacyEdit.value.reason }));
+  if (busy.value || !legacyEdit.value || legacySeconds.value === null) return;
+  await act(() => studyApi.legacy({ duration_seconds: legacySeconds.value, expected_old_seconds: legacyEdit.value.expected, reason: legacyEdit.value.reason }));
   if (!error.value) legacyEdit.value = null;
   // A conflict reloads the latest value shown in the form; saving the kept draft again is deliberate.
   else if (legacyEdit.value && study.value) legacyEdit.value.expected = study.value.legacy_seconds;
@@ -233,7 +234,7 @@ const canEdit = session => props.asParent || (!study.value?.record?.task?.is_fai
 function openEdit(session) { editing.value = { id: session.id, note: session.note, originalSeconds: session.duration_seconds, days: (session.days.length ? session.days : [{ date: dateOf(session.started_at), seconds: 0 }]).map(day => ({ ...day, minutes: day.seconds / 60 })) }; }
 async function saveEdit() {
   if (busy.value || editedSeconds.value === null || editedSeconds.value > MAX_TIMER_SECONDS) return;
-  const days = editing.value.days.map(day => ({ date: day.date, seconds: Math.round(day.minutes * 60) }));
+  const days = editing.value.days.map(day => ({ date: day.date, seconds: studyMinutesToSeconds(day.minutes) }));
   await act(() => studyApi.edit(editing.value.id, { duration_seconds: days.reduce((n, day) => n + day.seconds, 0), days, note: editing.value.note }));
   if (!error.value) editing.value = null;
 }

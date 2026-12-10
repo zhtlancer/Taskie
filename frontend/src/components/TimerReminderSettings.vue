@@ -59,7 +59,7 @@ async function prepare(){
     if(!current() || request!==serial)return;
     generation ||= getDataGeneration();publicKey=keyBytes(data.public_key);ready.value=true;if(data.delivery_error)notice.value=data.delivery_error;
     await readState(current,request);
-  }catch(err){if(current())error.value=err?.message || String(err);}
+  }catch(err){if(current() && request===serial && err?.code!=='ERR_CANCELED')error.value=err?.message || String(err);}
   finally{if(current() && request===serial)checking.value=false;}
 }
 const refreshVisible=()=>{if(!document.hidden)prepare();};
@@ -75,7 +75,7 @@ async function enable(){
     if(!current())return;
     await api.subscribePush(props.childId,subscription.toJSON(),generation || getDataGeneration());
     if(!current())return;
-    remember(true);await readState(current,serial);
+    remember(true);serverState.value='unknown';controller?.abort();controller=new AbortController();await readState(current,serial);
     if(current())notice.value='系统通知已开启。请在 iPad 通知设置中允许锁屏显示和声音；专注模式可能延后提醒。';
   }catch(err){if(current()){permission.value=Notification.permission;error.value=err?.message || String(err);}}
   finally{if(current()){saving.value=false;emit('busy',false);}}
@@ -88,9 +88,9 @@ async function disable(){
     if(!current())return;
     if(subscription)await api.unsubscribePush(props.childId,subscription.endpoint,generation || getDataGeneration());
     if(!current())return;
-    remember(false);await readState(current,serial);
+    remember(false);serverState.value='unknown';controller?.abort();controller=new AbortController();await readState(current,serial);
     if(current())notice.value='当前设备对此孩子的系统通知已关闭。';
-  }catch(err){if(current())error.value=err?.message || String(err);}
+  }catch(err){if(current() && err?.code!=='ERR_CANCELED')error.value=err?.message || String(err);}
   finally{if(current()){saving.value=false;emit('busy',false);}}
 }
 async function testSound(){notice.value=await playRestEnd({soft:true,current:capture()})?'轻声提醒已播放，请确认设备音量。':'未能播放，请再次点击并检查设备声音设置。';}

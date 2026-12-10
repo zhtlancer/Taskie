@@ -248,3 +248,29 @@ test('word practice start pins modal generation & form network message, and remo
   await api.removeWordPractice('a', 'item-2', null, { silentError: true, preserveError: true });
   assert.equal(sent.at(-1).headers.get('X-Taskie-Data-Generation'), undefined);
 });
+
+test('POST helpers forward options.signal and abort silently without emitting a global error', async t => {
+  let arrived;
+  const { api, sent } = await fixture(t, config => new Promise((resolve, reject) => {
+    arrived?.();
+    const cancel = () => reject(new axios.CanceledError('aborted', axios.CanceledError.ERR_CANCELED, config));
+    if (config.signal?.aborted) return cancel();
+    config.signal?.addEventListener('abort', cancel, { once: true });
+  }));
+  session.saveToken('child', token('child'), 'current');
+  const events = [];
+  window.addEventListener('taskie:error', event => events.push(event.detail));
+  for (const call of [
+    signal => api.getPushSubscriptionStatus('a', 'https://web.push.apple.com/test', signal),
+    signal => api.previewWordPracticeHistoryCollection('a', { item_ids: ['item-1'] }, signal)
+  ]) {
+    const controller = new AbortController();
+    const ready = new Promise(resolve => { arrived = resolve; });
+    const pendingCall = call(controller.signal);
+    await ready;
+    assert.equal(sent.at(-1).signal, controller.signal);
+    controller.abort();
+    await assert.rejects(pendingCall, err => axios.isCancel(err));
+  }
+  assert.deepEqual(events, []);
+});

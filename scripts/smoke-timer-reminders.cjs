@@ -71,6 +71,10 @@ async function main(){
           await page.route(statusUrl,r=>r.fulfill({status:503,json:{error:'状态读取失败'}}),{times:1});
           await settings.getByRole('button',{name:'刷新通知状态',exact:true}).click();await settings.locator('[data-push-state]').filter({hasText:'未确认'}).waitFor();await settings.getByRole('alert').filter({hasText:'状态读取失败'}).waitFor();
           await settings.getByRole('button',{name:'刷新通知状态',exact:true}).click();await settings.locator('[data-push-state]').filter({hasText:'已开启'}).waitFor();
+          await page.route(statusUrl,r=>r.fulfill({status:503,json:{error:'关闭后状态读取失败'}}),{times:1});
+          await settings.getByRole('button',{name:'关闭本设备对此孩子的通知',exact:true}).click();await settings.locator('[data-push-state]').filter({hasText:'未确认'}).waitFor();await settings.getByRole('alert').filter({hasText:'关闭后状态读取失败'}).waitFor();
+          await settings.getByRole('button',{name:'刷新通知状态',exact:true}).click();await settings.locator('[data-push-state]').filter({hasText:'未开启'}).waitFor();
+          await settings.getByRole('button',{name:'开启本设备系统通知',exact:true}).click();await settings.locator('[data-push-state]').filter({hasText:'已开启'}).waitFor();
         }
         await page.keyboard.press('Escape');
         const running=page.getByRole('region',{name:'正在计时',exact:true});

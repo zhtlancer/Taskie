@@ -61,7 +61,7 @@ const requestTimeout = (url, data) => {
   return 15000;
 };
 const request = async (method, url, data, params, signal, options = {}) =>
-  (await client.request({ ...options, method, url, data, params, signal, timeout: requestTimeout(url, data) })).data;
+  (await client.request({ ...options, method, url, data, params, signal: signal ?? options.signal, timeout: requestTimeout(url, data) })).data;
 const get = (url, params, signal, options) => request('get', url, undefined, params, signal, options);
 const post = (url, data, options) => request('post', url, data, undefined, undefined, options);
 const generationHeaders = generation => generation ? { 'X-Taskie-Data-Generation': generation } : {};
