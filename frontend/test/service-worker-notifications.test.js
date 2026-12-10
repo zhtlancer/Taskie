@@ -18,7 +18,7 @@ test('push always shows a notification; only matching visible child pages replac
   const other={url:'https://taskie.test/child/child-b/today',visibilityState:'visible',postMessage:()=>assert.fail('other child must not receive event')};
   const c=fixture([same,other]);await c.fire('push',{data:{json:()=>payload}});
   assert.equal(c.notifications.length,1);assert.equal(c.notifications[0][1].silent,true);
-  assert.equal(messages.length,1);assert.equal(messages[0].child_id,'child-a');
+  assert.equal(messages.length,1);assert.equal(messages[0].child_id,'child-a');assert.equal(messages[0].task_id,'task-a');
   const background=fixture([other,{...same,visibilityState:'hidden'}]);
   await background.fire('push',{data:{json:()=>payload}});
   assert.equal(background.notifications[0][1].silent,false);assert.equal(messages.length,1);

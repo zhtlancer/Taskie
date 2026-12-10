@@ -26,7 +26,7 @@ import api from '../api/client';
 const props=defineProps({childId:String,open:Boolean});
 const emit=defineEmits(['close']);
 const store=useRunningTimerStore(),rest=useRestStore(),notice=ref(''),noticeKind=ref(''),busy=ref(false),restBusy=ref(false),restError=ref('');
-let poll,activityTimeout,lastSent=0,controller,readSerial=0,lastStop=0,lastReminder=0,pendingStop=0,noticeVersion=0,reminderTarget;
+let poll,activityTimeout,lastSent=0,controller,readSerial=0,lastStop=0,lastReminder=0,pendingReminder=0,pendingStop=0,noticeVersion=0,reminderTarget;
 const reminderKey=()=>`taskie_timer_reminder_seen_${props.childId}_${getDataGeneration() || 'initial'}`;
 const seenReminder=()=>{try{return Number(sessionStorage.getItem(reminderKey())) || 0;}catch{return 0;}};
 const stopKey=id=>`taskie_timer_stop_seen_${id}`;
@@ -41,19 +41,33 @@ async function remind(current){
   const played=await playRestEnd({soft:true,current:()=>current() && version===noticeVersion && Boolean(notice.value)});
   if(current() && version===noticeVersion && notice.value && !played)notice.value+=' 声音未能启动，可在计时提醒设置中试听并解锁声音。';
 }
-const {capture}=useAsyncScope(()=>[props.childId],()=>{notice.value='';noticeKind.value='';noticeVersion++;lastStop=0;lastReminder=0;pendingStop=0;restError.value='';emit('close');});
-function showReminder(at,current){
-  if(!at || at<=Math.max(lastReminder,seenReminder()) || noticeKind.value==='idle-stop')return;
-  lastReminder=at;try{sessionStorage.setItem(reminderKey(),String(at));}catch{}
-  reminderTarget=store.childId===props.childId ? restTarget(store.timer) : null;
-  noticeVersion++;noticeKind.value='timer-reminder';restError.value='';
-  notice.value='已计时 30 分钟，请确认仍在学习，或暂停休息一下。';remind(current);
+const {capture}=useAsyncScope(()=>[props.childId],()=>{notice.value='';noticeKind.value='';noticeVersion++;lastStop=0;lastReminder=0;pendingReminder=0;pendingStop=0;reminderTarget=null;restError.value='';emit('close');});
+async function showReminder(at,current,taskId=null){
+  if(!at || at<=Math.max(lastReminder,seenReminder(),pendingReminder) || noticeKind.value==='idle-stop')return;
+  pendingReminder=at;
+  try{
+    let timer=store.childId===props.childId ? store.timer : null;
+    if(!timer?.timer_running || (taskId && timer.id!==taskId)){
+      try{timer=(await api.getCurrentTimer(props.childId,undefined,{silentError:true})).timer;}catch{return;}
+    }
+    if(!current() || noticeKind.value==='idle-stop' || at<=Math.max(lastReminder,seenReminder()))return;
+    if(!timer?.timer_running || (taskId && timer.id!==taskId))return;
+    lastReminder=at;try{sessionStorage.setItem(reminderKey(),String(at));}catch{}
+    reminderTarget=restTarget(timer);
+    noticeVersion++;noticeKind.value='timer-reminder';restError.value='';
+    notice.value='已计时 30 分钟，请确认仍在学习，或暂停休息一下。';remind(current);
+  }finally{if(pendingReminder===at)pendingReminder=0;}
 }
 async function takeRest(){
   if(restBusy.value || store.busy)return;
   const current=capture(),target=reminderTarget;restBusy.value=true;restError.value='';
   try{
-    if(!await store.refresh(props.childId)){if(current())restError.value='无法核对当前计时，请检查网络后重试。';return;}
+    let fresh;
+    try{fresh=(await api.getCurrentTimer(props.childId,undefined,{silentError:true})).timer;}
+    catch{if(current())restError.value='无法核对当前计时，请检查网络后重试。';return;}
+    if(!current())return;
+    if(!sameRestTarget(target,restTarget(fresh))){restError.value='计时任务已变化，请关闭提醒后核对当前任务。';return;}
+    if(store.childId!==props.childId || !sameRestTarget(target,restTarget(store.timer)))await store.refresh(props.childId);
     if(!current())return;
     if(!sameRestTarget(target,restTarget(store.timer))){restError.value='计时任务已变化，请关闭提醒后核对当前任务。';return;}
     if(store.timer.timer_running)await store.pause();
@@ -96,7 +110,7 @@ const active=event=>{
 const push=event=>{
   const data=event.data;
   if(data?.type!=='taskie-timer-event' || data.child_id!==props.childId || !getToken())return;
-  if(data.event==='timer-reminder')showReminder(data.at,capture());
+  if(data.event==='timer-reminder')showReminder(data.at,capture(),data.task_id || null);
   else if(data.event==='idle-stop')load();
 };
 watch(()=>props.childId,()=>{clearTimeout(activityTimeout);activityTimeout=null;load();});

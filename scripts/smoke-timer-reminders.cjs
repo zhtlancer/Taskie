@@ -58,7 +58,7 @@ async function main(){
         // not deliver the reminder before the draft has been focused and typed.
         c.db.prepare('UPDATE timer_attention SET next_reminder_at=? WHERE child_id=?').run(Date.now()-1,child.id);
         const event=attention.due().find(e=>e.child_id===child.id && e.type==='timer-reminder');assert.ok(event);await c.app.pushService.notify(event);assert.equal(JSON.parse(sent.at(-1)[1]).type,'timer-reminder');
-        const dispatch=event=>page.evaluate(event=>navigator.serviceWorker.dispatchEvent(new MessageEvent('message',{data:{type:'taskie-timer-event',event:event.type,child_id:event.child_id,at:event.at}})),event);
+        const dispatch=event=>page.evaluate(event=>navigator.serviceWorker.dispatchEvent(new MessageEvent('message',{data:{type:'taskie-timer-event',event:event.type,child_id:event.child_id,task_id:event.task_id,at:event.at}})),event);
         await dispatch(event);
         const reminder=page.getByRole('dialog',{name:'学习休息提醒',exact:true});await reminder.waitFor();
         const rect=await reminder.boundingBox(),viewport=page.viewportSize();
@@ -72,7 +72,8 @@ async function main(){
         assert.equal(await draft.inputValue(),'提醒前未保存的进展');assert.equal(await draft.evaluate(el=>document.activeElement===el),true,'focus returns to draft');
         assert.ok(timersService.running(child.id),'continue does not pause');
         await dispatch(event);assert.equal(await reminder.count(),0,'same push does not reopen');
-        await dispatch({...event,at:event.at+1});await reminder.waitFor();
+        await dispatch({...event,task_id:'stale-other-task',at:event.at+1});await page.waitForLoadState('networkidle');assert.equal(await reminder.count(),0,'delayed push for another task does not open or target current timer');
+        await dispatch({...event,at:event.at+2});await reminder.waitFor();
         await reminder.getByRole('button',{name:'休息一下',exact:true}).click();
         const picker=page.getByRole('dialog',{name:'☕ 休息一下',exact:true});await picker.getByRole('button',{name:'试听提醒音',exact:true}).click();await picker.getByText(/试听已播放/).waitFor();
         assert.equal(timersService.running(child.id),null,'rest action pauses before choosing a duration');
@@ -87,6 +88,27 @@ async function main(){
         assert.equal(await page.evaluate(()=>window.__wakeLocks.every(lock=>lock.released)),true,'expiry releases wake lock');
         await page.evaluate(()=>window.__audioBlocked=false);await ended.getByRole('button',{name:'重播提醒音',exact:true}).click();await ended.getByText(/已播放提醒/).waitFor();
         await ended.getByRole('button',{name:'知道了',exact:true}).click();
+        // Cold-load race: timer-attention arrives before current-timer finishes;
+        // taking a rest from the reminder must still pause and open the picker.
+        if(width===390){
+          taskStudyService.start(task.id);
+          c.db.prepare('UPDATE timer_attention SET next_reminder_at=? WHERE child_id=?').run(Date.now()-1,child.id);
+          assert.ok(attention.due().find(e=>e.child_id===child.id && e.type==='timer-reminder'));
+          let releaseTimer;const timerGate=new Promise(resolve=>releaseTimer=resolve);
+          const delayTimer=async route=>{await timerGate;await route.continue();};
+          await page.route(`**/api/children/${child.id}/current-timer`,delayTimer);
+          try{
+            await page.reload({waitUntil:'domcontentloaded'});
+            await page.waitForResponse(res=>res.url().includes('/timer-attention'));
+            releaseTimer();
+            await reminder.waitFor();
+            await reminder.getByRole('button',{name:'休息一下',exact:true}).click();
+            await picker.waitFor();
+            assert.equal(timersService.running(child.id),null,'cold-load reminder rest pauses the running timer');
+            await picker.getByRole('button',{name:'关闭',exact:true}).click();
+            await picker.waitFor({state:'detached'});
+          }finally{releaseTimer();await page.unroute(`**/api/children/${child.id}/current-timer`,delayTimer);}
+        }
         // Start a separate session then simulate the persisted server inactivity deadline.
         taskStudyService.start(task.id);const session=c.db.prepare('SELECT * FROM homework_sessions WHERE task_id=? AND ended_at IS NULL').get(task.id);
         c.db.prepare('UPDATE homework_sessions SET timer_started_at=?,started_at=? WHERE id=?').run(new Date(Date.now()-7200000).toISOString(),new Date(Date.now()-7200000).toISOString(),session.id);
