@@ -13,7 +13,7 @@
           <button v-if="!legacyEdit" type="button" :disabled="busy" class="min-h-[44px] text-indigo-600 dark:text-indigo-300 disabled:opacity-50" @click="openLegacy">更正旧累计用时</button>
           <form v-if="legacyEdit" class="space-y-3" @submit.prevent="saveLegacy">
             <p class="text-xs text-slate-500 dark:text-slate-400">当前旧累计 {{ formatDuration(study.legacy_seconds) }}。仅更正旧累计，不修改分次学习、积分或完成状态；允许归零。</p>
-            <label class="block">旧累计用时（分钟）<input v-model.number="legacyEdit.minutes" type="number" min="0" max="720" step="any" required :disabled="busy" class="ml-2 w-28 min-h-[44px] rounded-lg border p-2" /></label>
+            <StudyDurationInput v-model="legacyEdit.minutes" label="旧累计用时" :disabled="busy" />
             <label class="block">更正原因<textarea v-model="legacyEdit.reason" maxlength="500" required :disabled="busy" rows="2" class="mt-1 w-full rounded-xl border p-3" /></label>
             <button :disabled="busy" class="rounded-xl bg-indigo-600 px-4 py-3 text-white disabled:opacity-50">保存旧累计更正</button>
             <button type="button" :disabled="busy" class="px-4 py-3" @click="legacyEdit = null">取消</button>
@@ -66,10 +66,11 @@
             <p class="whitespace-pre-line text-slate-600 dark:text-slate-300">{{ session.note || '未填写进展' }}</p>
             <button v-if="canEdit(session)" :disabled="busy" class="text-indigo-600 dark:text-indigo-300 text-xs py-2" @click="openEdit(session)">更正本次记录</button>
             <form v-if="editing?.id === session.id && canEdit(session)" class="space-y-2" @submit.prevent="saveEdit">
-              <label v-for="day in editing.days" :key="day.date" class="block text-xs">{{ day.date }} 用时（分钟）<input v-model.number="day.minutes" type="number" min="0" max="720" step="0.1" required class="border rounded-lg p-2 w-24" /></label>
-              <textarea v-model="editing.note" maxlength="500" class="border rounded-xl p-2 w-full" />
-              <button :disabled="busy" class="bg-indigo-600 text-white rounded-lg px-3 py-2">保存更正</button>
-              <button type="button" class="px-3 py-2" @click="editing = null">取消</button>
+              <StudyDurationInput v-for="day in editing.days" :key="day.date" v-model="day.minutes" :label="`${day.date} 用时`" :disabled="busy" />
+              <p v-if="editing.days.length > 1" class="text-xs text-slate-500 dark:text-slate-400">调整后本次合计 {{ formatClock(editing.days.reduce((sum, day) => sum + Math.round((Number(day.minutes) || 0) * 60), 0)) }}，各日期用时分别保存，本次总用时最多 12 小时。</p>
+              <textarea v-model="editing.note" :disabled="busy" maxlength="500" class="border rounded-xl p-2 w-full" />
+              <button :disabled="busy" class="min-h-[44px] bg-indigo-600 text-white rounded-lg px-3 py-2 disabled:opacity-50">保存更正</button>
+              <button type="button" :disabled="busy" class="min-h-[44px] px-3 py-2 disabled:opacity-50" @click="editing = null">取消</button>
             </form>
           </article>
         </div>
@@ -85,6 +86,7 @@
 import { useCalendarStore } from '../stores/calendar';
 import UiDialog from './UiDialog.vue';
 import DurationModal from './DurationModal.vue';
+import StudyDurationInput from './StudyDurationInput.vue';
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
 import api from '../api/client';
 import { useRunningTimerStore } from '../stores/runningTimer.js';
