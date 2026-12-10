@@ -1,8 +1,13 @@
 <template>
   <div class="contents">
-    <div v-if="notice" role="status" class="fixed top-3 left-3 right-3 sm:left-auto sm:max-w-md z-50 rounded-2xl bg-amber-50 dark:bg-amber-950 border border-amber-300 dark:border-amber-700 p-4 text-sm text-amber-900 dark:text-amber-100 shadow-lg">
-      <p>{{ notice }}</p><button type="button" class="ui-button-secondary mt-2" @click="dismiss">知道了</button>
-    </div>
+    <UiDialog v-if="notice" :title="noticeKind==='idle-stop' ? '计时已自动结束' : '学习休息提醒'" centered attention :busy="restBusy" @close="dismiss">
+      <p role="status" class="text-sm leading-relaxed">{{ notice }}</p>
+      <p v-if="restError" role="alert" class="mt-3 text-sm text-rose-600 dark:text-rose-300">{{ restError }}</p>
+      <div class="mt-5 flex flex-wrap justify-end gap-3">
+        <button type="button" class="ui-button-secondary" :disabled="restBusy" @click="dismiss">{{ noticeKind==='idle-stop' ? '知道了' : '继续学习' }}</button>
+        <button v-if="noticeKind==='timer-reminder'" type="button" class="ui-button-primary" :disabled="restBusy || store.busy" @click="takeRest">休息一下</button>
+      </div>
+    </UiDialog>
     <TimerReminderSettings v-if="open" :child-id="childId" @close="$emit('close')" @busy="busy=$event" />
   </div>
 </template>
@@ -10,6 +15,9 @@
 import {ref,onMounted,onBeforeUnmount,watch} from 'vue';
 import {onBeforeRouteLeave,onBeforeRouteUpdate} from 'vue-router';
 import TimerReminderSettings from './TimerReminderSettings.vue';
+import UiDialog from './UiDialog.vue';
+import {useRestStore} from '../stores/rest';
+import {restTarget,sameRestTarget} from '../utils/rest';
 import {useRunningTimerStore} from '../stores/runningTimer';
 import {getDataGeneration,getToken} from '../utils/session';
 import {useAsyncScope} from '../composables/useAsyncScope';
@@ -17,27 +25,54 @@ import {playRestEnd} from '../utils/sound';
 import api from '../api/client';
 const props=defineProps({childId:String,open:Boolean});
 const emit=defineEmits(['close']);
-const store=useRunningTimerStore(),notice=ref(''),busy=ref(false);
-let poll,activityTimeout,lastSent=0,controller,readSerial=0,lastStop=0,lastReminder=0,pendingStop=0;
+const store=useRunningTimerStore(),rest=useRestStore(),notice=ref(''),noticeKind=ref(''),busy=ref(false),restBusy=ref(false),restError=ref('');
+let poll,activityTimeout,lastSent=0,controller,readSerial=0,lastStop=0,lastReminder=0,pendingStop=0,noticeVersion=0,reminderTarget;
+const reminderKey=()=>`taskie_timer_reminder_seen_${props.childId}_${getDataGeneration() || 'initial'}`;
+const seenReminder=()=>{try{return Number(sessionStorage.getItem(reminderKey())) || 0;}catch{return 0;}};
 const stopKey=id=>`taskie_timer_stop_seen_${id}`;
 const seenStop=id=>{try{return Number(localStorage.getItem(stopKey(id))) || 0;}catch{return 0;}};
 function dismiss(){
   if(pendingStop){try{localStorage.setItem(stopKey(props.childId),String(pendingStop));}catch{} pendingStop=0;}
   notice.value='';
+  noticeKind.value='';restError.value='';noticeVersion++;
 }
 async function remind(current){
-  const played=await playRestEnd({soft:true,current});
-  if(current() && !played)notice.value+=' 声音未能启动，可在计时提醒设置中试听并解锁声音。';
+  const version=noticeVersion;
+  const played=await playRestEnd({soft:true,current:()=>current() && version===noticeVersion && Boolean(notice.value)});
+  if(current() && version===noticeVersion && notice.value && !played)notice.value+=' 声音未能启动，可在计时提醒设置中试听并解锁声音。';
 }
-const {capture}=useAsyncScope(()=>[props.childId],()=>{notice.value='';lastStop=0;lastReminder=0;pendingStop=0;emit('close');});
+const {capture}=useAsyncScope(()=>[props.childId],()=>{notice.value='';noticeKind.value='';noticeVersion++;lastStop=0;lastReminder=0;pendingStop=0;restError.value='';emit('close');});
+function showReminder(at,current){
+  if(!at || at<=Math.max(lastReminder,seenReminder()) || noticeKind.value==='idle-stop')return;
+  lastReminder=at;try{sessionStorage.setItem(reminderKey(),String(at));}catch{}
+  reminderTarget=store.childId===props.childId ? restTarget(store.timer) : null;
+  noticeVersion++;noticeKind.value='timer-reminder';restError.value='';
+  notice.value='已计时 30 分钟，请确认仍在学习，或暂停休息一下。';remind(current);
+}
+async function takeRest(){
+  if(restBusy.value || store.busy)return;
+  const current=capture(),target=reminderTarget;restBusy.value=true;restError.value='';
+  try{
+    if(!await store.refresh(props.childId)){if(current())restError.value='无法核对当前计时，请检查网络后重试。';return;}
+    if(!current())return;
+    if(!sameRestTarget(target,restTarget(store.timer))){restError.value='计时任务已变化，请关闭提醒后核对当前任务。';return;}
+    if(store.timer.timer_running)await store.pause();
+    if(!current())return;
+    if(store.error || store.timer?.timer_running || !sameRestTarget(target,restTarget(store.timer))){restError.value=store.error || '计时状态已变化，请核对后重试。';return;}
+    dismiss();
+    if(rest.childId!==props.childId)rest.load(props.childId);
+    if(rest.rest)rest.minimized=false;else rest.picking=true;
+  }finally{restBusy.value=false;}
+}
 function applyStatus(result,current){
   if(!result || !current())return;
   if(result.stopped_at && result.stopped_at!==lastStop && result.stopped_at!==seenStop(props.childId)){
     lastStop=result.stopped_at;pendingStop=result.stopped_at;
+    noticeVersion++;noticeKind.value='idle-stop';restError.value='';
     notice.value='连续两小时无操作，本次作业计时已自动结束，用时已保存；任务仍待完成。';store.refresh(props.childId);
   }
   if(result.last_reminder_at && result.last_reminder_at!==lastReminder && result.server_now-result.last_reminder_at<120000){
-    lastReminder=result.last_reminder_at;notice.value='已计时 30 分钟，请确认仍在学习，或暂停休息一下。';remind(current);
+    showReminder(result.last_reminder_at,current);
   }
 }
 async function load(){
@@ -61,7 +96,7 @@ const active=event=>{
 const push=event=>{
   const data=event.data;
   if(data?.type!=='taskie-timer-event' || data.child_id!==props.childId || !getToken())return;
-  if(data.event==='timer-reminder' && data.at!==lastReminder){lastReminder=data.at;notice.value='已计时 30 分钟，请确认仍在学习，或暂停休息一下。';remind(capture());}
+  if(data.event==='timer-reminder')showReminder(data.at,capture());
   else if(data.event==='idle-stop')load();
 };
 watch(()=>props.childId,()=>{clearTimeout(activityTimeout);activityTimeout=null;load();});
@@ -71,7 +106,7 @@ onMounted(()=>{
   document.addEventListener('visibilitychange',load);window.addEventListener('pageshow',load);
   navigator.serviceWorker?.addEventListener('message',push);
 });
-onBeforeRouteLeave(()=>!busy.value);onBeforeRouteUpdate(()=>!busy.value);
+onBeforeRouteLeave(()=>!busy.value && !restBusy.value);onBeforeRouteUpdate(()=>!busy.value && !restBusy.value);
 onBeforeUnmount(()=>{
   readSerial++;controller?.abort();clearInterval(poll);clearTimeout(activityTimeout);
   for(const type of ['pointerdown','keydown','wheel'])window.removeEventListener(type,active);

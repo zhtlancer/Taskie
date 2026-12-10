@@ -50,18 +50,37 @@ async function main(){
         await settings.getByRole('button',{name:'关闭本设备对此孩子的通知',exact:true}).click();await settings.getByText(/系统通知已关闭/).waitFor();
         assert.equal(c.app.pushService.state.subscriptions.filter(row=>row.child_id===child.id).length,0);
         await settings.getByRole('button',{name:'开启本设备系统通知',exact:true}).click();await settings.getByText(/系统通知已开启/).waitFor();await page.keyboard.press('Escape');
-        // A real server deadline triggers a push and the same foreground UI event.
+        const running=page.getByRole('region',{name:'正在计时',exact:true});
+        await running.getByRole('button').first().click();
+        const study=page.getByRole('dialog',{name:'分次学习',exact:true});
+        const draft=study.getByPlaceholder(/例如：写完第一部分/);await draft.fill('提醒前未保存的进展');
+        // Trigger after editing: status reads while opening the study route must
+        // not deliver the reminder before the draft has been focused and typed.
         c.db.prepare('UPDATE timer_attention SET next_reminder_at=? WHERE child_id=?').run(Date.now()-1,child.id);
         const event=attention.due().find(e=>e.child_id===child.id && e.type==='timer-reminder');assert.ok(event);await c.app.pushService.notify(event);assert.equal(JSON.parse(sent.at(-1)[1]).type,'timer-reminder');
-        await page.evaluate(event=>navigator.serviceWorker.dispatchEvent(new MessageEvent('message',{data:{type:'taskie-timer-event',event:event.type,child_id:event.child_id,at:event.at}})),event);
-        await page.getByText('已计时 30 分钟，请确认仍在学习，或暂停休息一下。',{exact:true}).waitFor();
-        await page.getByRole('button',{name:'知道了',exact:true}).click();
-        const running=page.getByRole('region',{name:'正在计时',exact:true});
-        await running.getByRole('button',{name:'休息一下',exact:true}).click();
+        const dispatch=event=>page.evaluate(event=>navigator.serviceWorker.dispatchEvent(new MessageEvent('message',{data:{type:'taskie-timer-event',event:event.type,child_id:event.child_id,at:event.at}})),event);
+        await dispatch(event);
+        const reminder=page.getByRole('dialog',{name:'学习休息提醒',exact:true});await reminder.waitFor();
+        const rect=await reminder.boundingBox(),viewport=page.viewportSize();
+        assert.ok(Math.abs(rect.x+rect.width/2-viewport.width/2)<=2,'reminder horizontally centered');
+        assert.ok(Math.abs(rect.y+rect.height/2-viewport.height/2)<=2,'reminder vertically centered on phones and tablets');
+        assert.ok(await reminder.evaluate(el=>{const r=el.getBoundingClientRect();return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));}),'reminder above study dialog');
+        await page.waitForFunction(()=>[...document.querySelectorAll('[role=dialog]')].some(el=>el.textContent.includes('学习休息提醒') && el.contains(document.activeElement)));
+        assert.equal(timersService.running(child.id)?.id,task.id,'opening reminder keeps timing');
+        await page.screenshot({path:`/tmp/taskie-timer-centered-${width}-${theme}.png`});
+        await reminder.getByRole('button',{name:'继续学习',exact:true}).click();await reminder.waitFor({state:'detached'});
+        assert.equal(await draft.inputValue(),'提醒前未保存的进展');assert.equal(await draft.evaluate(el=>document.activeElement===el),true,'focus returns to draft');
+        assert.ok(timersService.running(child.id),'continue does not pause');
+        await dispatch(event);assert.equal(await reminder.count(),0,'same push does not reopen');
+        await dispatch({...event,at:event.at+1});await reminder.waitFor();
+        await reminder.getByRole('button',{name:'休息一下',exact:true}).click();
         const picker=page.getByRole('dialog',{name:'☕ 休息一下',exact:true});await picker.getByRole('button',{name:'试听提醒音',exact:true}).click();await picker.getByText(/试听已播放/).waitFor();
+        assert.equal(timersService.running(child.id),null,'rest action pauses before choosing a duration');
+        assert.equal(await draft.inputValue(),'提醒前未保存的进展','rest action preserves underlying draft');
         await picker.getByRole('button',{name:'5 分钟',exact:true}).click();
         const rest=page.getByRole('dialog',{name:'☕ 休息中',exact:true});await rest.getByText('正在保持屏幕常亮',{exact:true}).waitFor();
         await rest.getByRole('button',{name:'收起',exact:true}).click();assert.equal(await page.evaluate(()=>window.__wakeLocks.at(-1).released),false,'minimizing keeps the active rest awake');
+        await study.getByRole('button',{name:'关闭',exact:true}).click();
         await page.evaluate(()=>{window.__audioBlocked=true;window.__audio.state='interrupted';});
         await page.clock.runFor(5*60000+2000);
         const ended=page.getByRole('dialog',{name:'⏰ 休息结束',exact:true});await ended.getByText('提醒音未能启动，请点“重播提醒音”解锁声音。',{exact:true}).waitFor();
