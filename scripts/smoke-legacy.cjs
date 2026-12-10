@@ -20,7 +20,7 @@ async function main() {
   const child = childrenService.createChild({ name: '累计更正验收' });
   const today = getTodayDate();
   const ordinary = tasksService.createAdhocTask(child.id, { title: '旧普通任务', subject: '语文', track_time: true, points: 10 });
-  const course = homeworkService.create(child.id, { subject: '数学', content: '旧课程练习', due_date: shiftDate(today, 2), create_task: true, points: 10 }, 'parent');
+  const course = homeworkService.create(child.id, { subject: '数学', content: '旧课程练习', assigned_date: shiftDate(today, -1), due_date: shiftDate(today, 2), create_task: true, points: 10 }, 'parent');
   const cases = [ { task: ordinary, service: taskStudyService, id: ordinary.id, course: false, title: '旧普通任务' },
     { task: course.task, service: homeworkStudyService, id: course.id, course: true, title: '旧课程练习' } ];
   for (const c of cases) {
@@ -33,6 +33,7 @@ async function main() {
   const errors = [];
   async function open(role, viewport) {
     const context = await browser.newContext({ viewport, timezoneId: 'Asia/Shanghai' });
+    await context.addInitScript(theme => localStorage.setItem('taskie_theme', theme), viewport.width > 500 ? 'dark' : 'light');
     const token = app.jwt.sign({ role, child_id: child.id, epoch: app.sessionEpoch() });
     await context.addInitScript(([key, value]) => sessionStorage.setItem(key, value), [`taskie_${role}_token`, token]);
     const page = await context.newPage();
@@ -43,6 +44,7 @@ async function main() {
   }
   for (const [index, c] of cases.entries()) {
     const page = await open('parent', index ? { width: 1180, height: 820 } : { width: 390, height: 844 });
+    if (index) await page.emulateMedia({ colorScheme: 'dark' });
     await page.goto(`${base}/child/${child.id}/${c.course ? 'homework' : 'today'}`, { waitUntil: 'domcontentloaded' });
     const card = c.course ? page.locator('li').filter({ hasText: c.title }) : page.locator('div.select-none.border-2').filter({ has: page.getByRole('heading', { name: c.title, exact: true }) });
     await card.getByRole('button', { name: c.course ? '学习 / 记录' : '查看记录', exact: true }).click();
@@ -85,8 +87,61 @@ async function main() {
     await modal.getByRole('button', { name: '保存旧累计更正', exact: true }).waitFor({ state: 'detached' });
     assert.equal(c.service.details(c.id).legacy_seconds, 180);
     assert.deepEqual(c.service.details(c.id).legacy_corrections.slice(0, 2).map(e => [e.old_seconds, e.new_seconds]), [[60, 180], [120, 60]]);
+    // Saved sessions share the controls for ordinary tasks and course homework. Restoring or
+    // opening a fractional-minute record must not lose its seconds or change completion/points.
+    const session = sessions[0];
+    const originalDays = c.course ? [{ date: shiftDate(today, -1), seconds: 60 }, { date: today, seconds: 695 }] : [{ date: today, seconds: 755 }];
+    c.service.edit(c.id, session.id, { duration_seconds: 755, days: originalDays }, 'parent');
+    await modal.getByRole('button', { name: '关闭', exact: true }).click();
+    await card.getByRole('button', { name: c.course ? '学习 / 记录' : '查看记录', exact: true }).click();
+    await modal.getByRole('button', { name: '更正本次记录', exact: true }).click();
+    if (index) assert.equal(await page.locator('html').evaluate(element => element.classList.contains('dark')), true);
+    const fields = modal.locator('fieldset');
+    const field = fields.last();
+    const original = c.course ? 695 : 755;
+    await field.getByText(/用时未变/).waitFor();
+    await field.getByRole('button', { name: /增加 1 分钟$/ }).click();
+    await field.getByText(/增加 1 分钟）/).waitFor();
+    await field.getByRole('button', { name: /减少 5 分钟$/ }).click();
+    await field.getByText(/减少 4 分钟）/).waitFor();
+    await field.getByRole('button', { name: '恢复原值', exact: true }).click();
+    await field.getByText(/用时未变/).waitFor();
+    assert.equal(c.service.details(c.id).sessions[0].duration_seconds, 755);
+    const minutes = field.getByRole('spinbutton');
+    await minutes.fill('');
+    assert.equal(await modal.getByRole('button', { name: '保存更正', exact: true }).isDisabled(), true);
+    await field.getByRole('button', { name: '恢复原值', exact: true }).click();
+    // Clamp to zero and 12h; expanding the track never edits the selected value.
+    await minutes.fill('0.5');
+    await field.getByRole('button', { name: /减少 1 分钟$/ }).click();
+    assert.equal(await minutes.inputValue(), '0');
+    await minutes.fill('719.5');
+    await field.getByRole('button', { name: /增加 5 分钟$/ }).click();
+    assert.equal(await minutes.inputValue(), '720');
+    assert.equal(await field.getByRole('button', { name: /增加 1 分钟$/ }).isDisabled(), true);
+    if (c.course) {
+      await modal.getByRole('alert').getByText(/本次合计超过 12 小时/).waitFor();
+      assert.equal(await modal.getByRole('button', { name: '保存更正', exact: true }).isDisabled(), true);
+    }
+    await field.getByRole('button', { name: '恢复原值', exact: true }).click();
+    // The enlarged range remains stable; native keyboard changes exercise the real range input.
+    await field.getByRole('slider').focus();
+    await page.keyboard.press('Home');
+    await page.keyboard.press('ArrowRight');
+    assert.equal(await minutes.inputValue(), '1');
+    await field.getByRole('button', { name: '恢复原值', exact: true }).click();
+    await field.getByRole('button', { name: /增加 1 分钟$/ }).click();
+    if (c.course) await modal.getByText(/原记录 12 分钟 35 秒 → 调整后 13 分钟 35 秒/).waitFor();
+    await modal.getByRole('button', { name: '保存更正', exact: true }).click();
+    await modal.getByRole('button', { name: '保存更正', exact: true }).waitFor({ state: 'detached' });
+    const corrected = c.service.details(c.id);
+    assert.equal(corrected.sessions[0].duration_seconds, 815);
+    assert.deepEqual(corrected.sessions[0].days, originalDays.map((day, i) => ({ ...day, seconds: day.seconds + (i === originalDays.length - 1 ? 60 : 0) })));
+    assert.equal(corrected.record.task.is_completed, true);
+    assert.equal(corrected.legacy_seconds, 180);
+    assert.equal(original + 60, corrected.sessions[0].days.at(-1).seconds);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-    console.log(`PASS ${c.course ? 'tablet homework' : 'phone ordinary task'} corrects and zeros legacy time, audits changes and retains drafts on conflict`);
+    console.log(`PASS ${c.course ? 'dark tablet cross-day homework' : 'phone ordinary task'} legacy conflicts, precise session sliders/nudges/reset, limits and unchanged completion/points`);
     await page.context().close();
   }
   const page = await open('child', { width: 390, height: 844 });
@@ -98,7 +153,14 @@ async function main() {
   assert.deepEqual(errors, []);
   console.log('PASS child has no correction control and all parent corrections retain earned points');
 }
-main().catch(error => { console.error(error); process.exitCode = 1; }).finally(async () => {
+main().catch(async error => {
+  console.error(error); process.exitCode = 1;
+  const page = browser?.contexts().at(-1)?.pages().at(-1);
+  if (page && !page.isClosed()) {
+    await page.screenshot({ path: '/tmp/taskie-legacy-failure.png', fullPage: true }).catch(() => {});
+    fs.writeFileSync('/tmp/taskie-legacy-failure.txt', await page.locator('body').innerText().catch(() => ''));
+  }
+}).finally(async () => {
   if (browser) await browser.close();
   await app.close();
   db.close();
