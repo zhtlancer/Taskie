@@ -399,7 +399,9 @@ async function navigateTo(target) {
 }
 
 function applyMatchToForm(match, preserveEdits = false) {
-  if (!match) return;
+  // A late dictionary result may still update the dictionary card, but must not change
+  // the identity/content of a word being saved or one already collected.
+  if (!match || saving.value || alreadyInBook.value) return;
   if ((preserveEdits || identityKey(form.value.word) === identityKey(match.word)) && (form.value.phonetic_uk || form.value.phonetic_us
     || form.value.senses.some(sense => sense.pos || sense.definition_zh || sense.definition_en || sense.example || sense.audio_refs?.length))) return;
   const senses = sensesFromEntry(match);

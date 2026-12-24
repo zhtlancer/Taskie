@@ -104,6 +104,31 @@ async function main() {
         await input.fill('record'); await dialog.getByRole('button', { name: '查询', exact: true }).tap();
         await dialog.locator('[data-saved-learning-content]').getByText('课堂记录', { exact: true }).waitFor();
         assert.equal(await dialog.getByRole('button', { name: '加入单词本', exact: true }).count(), 0);
+
+        // A delayed approximate dictionary result must not replace the form's identity
+        // while a new entry is being saved, even when all definition fields were blank.
+        let releaseDictionary, releaseSave, dictionaryArrived, saveArrived;
+        const dictionaryGate = new Promise(resolve => { releaseDictionary = resolve; });
+        const saveGate = new Promise(resolve => { releaseSave = resolve; });
+        const dictionaryStarted = new Promise(resolve => { dictionaryArrived = resolve; });
+        const saveStarted = new Promise(resolve => { saveArrived = resolve; });
+        release = () => { releaseDictionary(); releaseSave(); };
+        await page.route('**/api/dictionary/lookup?word=LATEWORD', async route => {
+          dictionaryArrived(); await dictionaryGate;
+          await route.fulfill({ json: { exact_matches: [{ word: 'lateword', definition_zh: '迟到的近似匹配' }], suggestions: [] } });
+        }, { times: 1 });
+        await page.route('**/api/english-words', async route => { saveArrived(); await saveGate; await route.continue(); }, { times: 1 });
+        await input.fill('LATEWORD'); await dialog.getByRole('button', { name: '查询', exact: true }).tap();
+        await bounded(dictionaryStarted);
+        await dialog.getByRole('button', { name: '加入单词本', exact: true }).tap(); await bounded(saveStarted);
+        releaseDictionary();
+        await dialog.locator('[data-dictionary-entry-notice]').getByText(/当前管理：LATEWORD/).waitFor();
+        assert.equal(await dialog.getByLabel('英文词条 *', { exact: true }).inputValue(), 'LATEWORD');
+        assert.equal(await dialog.getByLabel('中文释义', { exact: true }).inputValue(), '');
+        releaseSave();
+        await dialog.getByText('成功将「LATEWORD」加入单词本！', { exact: true }).waitFor();
+        await dialog.locator('[data-word-entry-learning]').getByText('「LATEWORD」· 手工标记：未掌握', { exact: true }).waitFor();
+        assert.equal((await api('GET', `/english-words?child_id=${child.id}`)).filter(word => word.word === 'lateword').length, 0);
         await page.keyboard.press('Escape'); await dialog.waitFor({ state: 'detached' });
         await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '查字 / 查词');
         assert.notEqual(await page.evaluate(() => document.body.style.overflow), 'hidden');
