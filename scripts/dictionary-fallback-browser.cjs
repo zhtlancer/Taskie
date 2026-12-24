@@ -136,6 +136,8 @@ module.exports = async function checkDictionaryFallback({ browser, base, api, pa
         await lookup.getByText(/词典中未找到该词条/).waitFor();
         assert.equal(await lookup.getByLabel('中文释义', { exact: true }).inputValue(), '无需词典的手工更正');
         await lookup.getByRole('button', { name: '加入单词本', exact: true }).click();
+        await lookup.getByText('✅ 已在单词本中', { exact: true }).waitFor();
+        await lookup.getByRole('button', { name: '关闭', exact: true }).last().click();
         await lookup.waitFor({ state: 'detached' });
         assert.equal((await api('GET', `/english-words?child_id=${child.id}`)).find(word => word.word === 'manualword').definition_zh, '无需词典的手工更正');
         await page.getByRole('button', { name: /查词 · 收录单词/ }).click();

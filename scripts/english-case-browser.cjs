@@ -11,11 +11,16 @@ module.exports = async function checkEnglishCaseRules({ browser, base, api, pare
     const input = lookup.getByLabel('英文词条 *', { exact: true });
     const save = lookup.locator('button.ui-button-primary');
     const confirm = word => `确认将“${word}”作为独立词条保留`;
+    async function finishCollection() {
+      await lookup.getByText('✅ 已在单词本中', { exact: true }).waitFor();
+      await lookup.getByRole('button', { name: '关闭', exact: true }).last().click();
+      await lookup.waitFor({ state: 'detached' });
+    }
     await input.fill('May');
     await lookup.getByPlaceholder('例如：n. 苹果').fill('五月');
     await lookup.getByRole('checkbox', { name: '默写时严格区分大小写', exact: true }).check();
     await save.click();
-    await lookup.waitFor({ state: 'detached' });
+    await finishCollection();
     await page.locator('[data-english-word-card="May"]').waitFor();
     assert.equal((await words()).find(word => word.word === 'May').strict_case, true);
 
@@ -30,7 +35,7 @@ module.exports = async function checkEnglishCaseRules({ browser, base, api, pare
     await input.fill('may');
     await lookup.getByRole('checkbox', { name: confirm('may'), exact: true }).check();
     await save.click();
-    await lookup.waitFor({ state: 'detached' });
+    await finishCollection();
     await page.locator('[data-english-word-card="may"]').click();
     const detail = page.getByRole('dialog', { name: 'may', exact: true });
     await detail.getByRole('button', { name: /编辑释义与笔记/ }).click();
@@ -74,7 +79,7 @@ module.exports = async function checkEnglishCaseRules({ browser, base, api, pare
     assert.equal(await save.isDisabled(), true);
     await lookup.getByRole('checkbox', { name: confirm('Tree'), exact: true }).check();
     await save.click();
-    await lookup.waitFor({ state: 'detached' });
+    await finishCollection();
     await page.locator('[data-english-word-card="Tree"]').waitFor();
     await page.getByRole('button', { name: /查词 · 收录单词/ }).click();
     await input.fill('TREE');
@@ -86,7 +91,7 @@ module.exports = async function checkEnglishCaseRules({ browser, base, api, pare
     assert.equal(await lookup.getByRole('checkbox', { name: confirm('TREE'), exact: true }).isChecked(), false);
     await lookup.getByRole('checkbox', { name: confirm('TREE'), exact: true }).check();
     await save.click();
-    await lookup.waitFor({ state: 'detached' });
+    await finishCollection();
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     console.log('PASS case-variant create/rename/batch consent, unchanged exact duplicates and concurrent variant re-confirmation');
   } finally { await context.close(); }

@@ -290,6 +290,8 @@ async function main() {
         // Children may collect words; textbook/unit configuration belongs to parents.
         assert.equal(await modal.getByLabel('收录到词本', { exact: true }).count(), 0);
         await modal.getByRole('button', { name: '加入单词本' }).click();
+        await modal.getByText('✅ 已在单词本中', { exact: true }).waitFor();
+        await modal.getByRole('button', { name: '关闭', exact: true }).last().click();
         await page.locator('[data-english-word-card="apple"]').waitFor();
 
         // Verify empty-definition banner
@@ -464,6 +466,8 @@ async function main() {
           await page.waitForFunction(input => input.value === 'reviewfresh', await lookup.getByLabel('英文词条 *', { exact: true }).elementHandle());
           await lookup.getByPlaceholder('例如：n. 苹果').fill('手工录入');
           await lookup.getByRole('button', { name: '加入单词本' }).click();
+          await lookup.getByText('✅ 已在单词本中', { exact: true }).waitFor();
+          await lookup.getByRole('button', { name: '关闭', exact: true }).last().click();
           await lookup.waitFor({ state: 'detached' });
         }, async () => {
           assert.equal(await page.locator('[data-english-word-card="reviewfresh"]').count(), 1);

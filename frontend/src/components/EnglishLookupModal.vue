@@ -40,6 +40,7 @@
           v-for="item in suggestList"
           :key="item"
           type="button"
+          :disabled="busy"
           class="min-h-11 px-3 py-1 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-brand-50 dark:hover:bg-brand-900/40 text-xs font-bold text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700"
           @click="pickSuggestion(item)"
         >
@@ -68,6 +69,7 @@
             v-for="(m, idx) in matches"
             :key="m.word"
             type="button"
+            :disabled="busy"
             class="min-h-11 min-w-11 px-3 py-1 rounded-xl text-xs font-black border"
             :class="selectedMatchIndex === idx
               ? 'bg-brand-500 text-white border-brand-500'
@@ -97,6 +99,7 @@
         <EnglishPronunciations :groups="activeMatch.pronunciations || []" :fallback="activeMatch.audio" @play="playClip" />
             <button
               type="button"
+              :disabled="busy"
               class="min-h-11 px-3 py-1.5 rounded-xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 text-xs font-black text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/50"
               @click="articleWord = activeMatch.word"
             >
@@ -117,6 +120,7 @@
           v-for="s in dictSuggestions"
           :key="s.word"
           type="button"
+          :disabled="busy"
           class="min-h-11 px-3 py-1 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-bold text-brand-600 dark:text-brand-300"
           @click="pickSuggestion(s.word)"
         >
@@ -128,6 +132,7 @@
         {{ dictReason || '离线词典未启用，可在下方直接手动填写音标与释义收录。' }}
       </div>
 
+      <p v-if="saveNotice" role="status" class="text-sm font-bold text-emerald-700 dark:text-emerald-300">{{ saveNotice }}</p>
       <WordEntryLearningPanel :child-id="childId" language="en" :text="form.word" :refresh="entryRefresh" @resolved="resolveEntry" @busy="entryBusy = $event" @saved="syncEntry" @navigate="navigateTo" />
       <p v-if="navigationError" role="alert" class="text-sm text-rose-600 dark:text-rose-300">{{ navigationError }}</p>
 
@@ -142,6 +147,7 @@
             英文词条 *
             <input
               v-model="form.word"
+              :disabled="busy"
               type="text"
               autocapitalize="off"
               autocomplete="off"
@@ -154,6 +160,7 @@
             英式音标 (BrE)
             <input
               v-model="form.phonetic_uk"
+              :disabled="busy"
               type="text"
               placeholder="如 ˈæpl"
               class="mt-1 w-full min-h-11 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 text-sm font-bold text-slate-800 dark:text-slate-100"
@@ -163,6 +170,7 @@
             美式音标 (NAmE)
             <input
               v-model="form.phonetic_us"
+              :disabled="busy"
               type="text"
               placeholder="如 ˈæpl"
               class="mt-1 w-full min-h-11 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 text-sm font-bold text-slate-800 dark:text-slate-100"
@@ -178,6 +186,7 @@
           记忆笔记（选填）
           <input
             v-model="form.note"
+            :disabled="busy"
             type="text"
             placeholder="如 复数加 s，注意拼写"
             class="mt-1 w-full min-h-11 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 text-sm font-bold text-slate-800 dark:text-slate-100"
@@ -192,6 +201,7 @@
               :key="cat.key"
               type="button"
               :aria-pressed="form.categories.includes(cat.key)"
+              :disabled="busy"
               class="min-h-11 px-3 py-1.5 rounded-xl border text-xs font-bold transition-all"
               :class="form.categories.includes(cat.key)
                 ? cat.chip
@@ -217,7 +227,7 @@
     </div>
 
     <template #footer>
-      <button type="button" :disabled="busy" class="ui-button-secondary" @click="close">取消</button>
+      <button type="button" :disabled="busy" class="ui-button-secondary" @click="close">{{ alreadyInBook ? '关闭' : '取消' }}</button>
       <button
         v-if="!alreadyInBook"
         type="button"
@@ -293,7 +303,7 @@ const articleWord = ref('');
 const saving = ref(false), entryBusy = ref(false), existingEntry = ref(null), entryReady = ref(false), entryRefresh = ref(0);
 const navigating = ref(false), navigationError = ref('');
 const busy = computed(() => saving.value || entryBusy.value || navigating.value);
-const saveError = ref('');
+const saveError = ref(''), saveNotice = ref('');
 const serverCaseVariants = ref([]);
 
 const emptyForm = () => withEnglishSenses({
@@ -331,6 +341,7 @@ function reset() {
   lookupError.value = '';
   audioError.value = '';
   saveError.value = '';
+  saveNotice.value = '';
   navigating.value = false; navigationError.value = '';
   serverCaseVariants.value = [];
   matches.value = [];
@@ -363,6 +374,7 @@ const caseVariants = computed(() => englishCaseVariants(form.value.word, [
 const caseConfirmed = computed(() => caseVariants.value.every(word => form.value.confirmed_case_variants.includes(word)));
 watch(() => form.value.word, () => {
   existingEntry.value = null; entryReady.value = false;
+  saveNotice.value = '';
   serverCaseVariants.value = [];
   form.value.confirmed_case_variants = [];
 }, { flush: 'sync' });
@@ -411,6 +423,7 @@ function toggleCat(key) {
 
 function onQueryInput() {
   if (composing.value || saving.value) return;
+  saveNotice.value = '';
   queryError.value = '';
   lookupSerial++;
   lookupController?.abort();
@@ -475,6 +488,7 @@ async function runLookup(raw) {
   lookupError.value = '';
   audioError.value = '';
   saveError.value = '';
+  saveNotice.value = '';
 
   try {
     const res = await api.lookupDictionary(clean, lookupController.signal, { silentError: true, preserveError: true });
@@ -530,6 +544,7 @@ async function saveWord() {
   }
   saving.value = true;
   saveError.value = '';
+  saveNotice.value = '';
   const matchesScope = capture();
   const targetWord = identityKey(form.value.word);
   try {
@@ -539,8 +554,13 @@ async function saveWord() {
       phonetic: form.value.phonetic_uk || form.value.phonetic_us || ''
     });
     if (matchesScope() && created) {
+      // Keep the lookup open, just as Chinese collection does. Reload the learning panel so
+      // the saved entry exposes requirements, relearning and practice actions immediately.
+      existingEntry.value = created;
+      entryReady.value = false;
+      entryRefresh.value++;
+      saveNotice.value = `成功将「${created.word}」加入单词本！`;
       emit('added', created);
-      emit('update:modelValue', false);
     }
   } catch (err) {
     if (matchesScope() && targetWord === identityKey(form.value.word) && err?.code === 'ENGLISH_CASE_CONFIRMATION_REQUIRED') {

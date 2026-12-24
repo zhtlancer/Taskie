@@ -156,7 +156,11 @@ module.exports = async function checkEnglishModalRaces({ page, base, child, chil
       }
       await pendingNew.release();
       await page.waitForFunction(() => window.__raceDone[1]);
-      if (['lookup', 'batch', 'delete'].includes(type)) await fresh.dialog.waitFor({ state: 'detached' });
+      if (type === 'lookup') {
+        await fresh.dialog.getByText('✅ 已在单词本中', { exact: true }).waitFor();
+        await fresh.dialog.getByRole('button', { name: '关闭', exact: true }).last().click();
+        await fresh.dialog.waitFor({ state: 'detached' });
+      } else if (['batch', 'delete'].includes(type)) await fresh.dialog.waitFor({ state: 'detached' });
       else {
         if (type === 'edit') {
           await fresh.dialog.getByText('新笔记', { exact: true }).waitFor();
@@ -206,7 +210,7 @@ module.exports = async function checkEnglishModalRaces({ page, base, child, chil
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     assert.equal(await article.getByText('baked dish of fruit or meat', { exact: true }).count(), 0);
     await article.getByRole('button', { name: '关闭', exact: true }).last().click();
-    await lookup.getByRole('button', { name: '取消', exact: true }).click();
+    await lookup.getByRole('button', { name: '关闭', exact: true }).last().click();
 
     // Preview results belong to their original raw text, and to the original modal.
     await page.getByRole('button', { name: /批量导入/ }).click();
@@ -299,10 +303,12 @@ module.exports = async function checkEnglishModalRaces({ page, base, child, chil
     await calibration.release();
     await currentSave.button.click();
     assert.equal((await saved).status(), 201);
+    await currentSave.dialog.getByText('✅ 已在单词本中', { exact: true }).waitFor();
+    await currentSave.dialog.getByRole('button', { name: '关闭', exact: true }).last().click();
     await currentSave.dialog.waitFor({ state: 'detached' });
     await page.locator('[data-english-word-card="calibrationword"]').waitFor();
     assert.equal((await api('GET', `/english-words?child_id=${owner.id}`)).filter(word => word.word === 'calibrationword').length, 1);
-    console.log('PASS first generation calibration after DATA_RESTORED resolves wordbook status, permits collection and closes its modal');
+    console.log('PASS first generation calibration after DATA_RESTORED resolves wordbook status and keeps collection open until manually closed');
   } finally {
     // Release any outstanding intercepted requests before closing the context.
     await page.unroute(pattern);

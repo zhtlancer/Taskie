@@ -27,6 +27,8 @@ module.exports = async function checkEnglishSenses({ browser, base, api, parentT
         assert.equal(await lookup.getByRole('button', { name: '已收录义项 2', exact: true }).isDisabled(), true);
         await lookup.getByLabel('义项 2 例句（选填）', { exact: true }).fill('An apple a day.');
         await lookup.getByRole('button', { name: '加入单词本', exact: true }).click();
+        await lookup.getByText('✅ 已在单词本中', { exact: true }).waitFor();
+        await lookup.getByRole('button', { name: '关闭', exact: true }).last().click();
         await lookup.waitFor({ state: 'detached' });
         const apple = (await words()).find(word => word.word === 'apple');
         assert.equal(apple.senses.length, 2);

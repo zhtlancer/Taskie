@@ -78,10 +78,33 @@ async function main() {
         await dialog.getByRole('button', { name: '加入单词本', exact: true }).tap(); await bounded(saving);
         await page.keyboard.press('Escape'); assert.equal(await dialog.isVisible(), true);
         assert.equal(await input.isDisabled(), true);
+        assert.equal(await dialog.getByLabel('英文词条 *', { exact: true }).isDisabled(), true);
         assert.equal(await dialog.getByRole('button', { name: '查询', exact: true }).isDisabled(), true);
-        release(); await bounded(doneSave); await dialog.waitFor({ state: 'detached' });
+        release(); await bounded(doneSave);
+        await dialog.getByText('成功将「record」加入单词本！', { exact: true }).waitFor();
+        await dialog.getByText('✅ 已在单词本中', { exact: true }).waitFor();
+        assert.equal(await dialog.isVisible(), true, 'English collection keeps the lookup open like Chinese collection');
+        assert.equal(await input.inputValue(), 'record');
+        assert.equal(await dialog.getByRole('button', { name: '加入单词本', exact: true }).count(), 0);
+        await dialog.getByRole('button', { name: '修改要求', exact: true }).waitFor({ state: 'visible' });
+        assert.equal(await dialog.getByRole('button', { name: '加入今日加练', exact: true }).isEnabled(), true);
         const saved = (await api('GET', `/english-words?child_id=${child.id}`));
         assert.equal(saved.length, 1); assert.equal(saved[0].word, 'record'); assert.equal(saved[0].definition_zh, '课堂记录');
+        assert.equal(await page.evaluate(() => document.body.style.overflow), 'hidden');
+        // Continue collecting a second word without reopening the dialog, then switch back
+        // to the first entry and verify its saved definition and no duplicate add control.
+        await input.fill('book'); await dialog.getByRole('button', { name: '查询', exact: true }).tap();
+        await dialog.getByLabel('英文词条 *', { exact: true }).waitFor();
+        await dialog.getByPlaceholder('例如：n. 苹果').fill('书本');
+        await dialog.getByRole('button', { name: '加入单词本', exact: true }).tap();
+        await dialog.getByText('成功将「book」加入单词本！', { exact: true }).waitFor();
+        await dialog.getByText('✅ 已在单词本中', { exact: true }).waitFor();
+        assert.equal(await dialog.getByText('成功将「record」加入单词本！', { exact: true }).count(), 0);
+        assert.equal((await api('GET', `/english-words?child_id=${child.id}`)).length, 2);
+        await input.fill('record'); await dialog.getByRole('button', { name: '查询', exact: true }).tap();
+        await dialog.locator('[data-saved-learning-content]').getByText('课堂记录', { exact: true }).waitFor();
+        assert.equal(await dialog.getByRole('button', { name: '加入单词本', exact: true }).count(), 0);
+        await page.keyboard.press('Escape'); await dialog.waitFor({ state: 'detached' });
         await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '查字 / 查词');
         assert.notEqual(await page.evaluate(() => document.body.style.overflow), 'hidden');
 
