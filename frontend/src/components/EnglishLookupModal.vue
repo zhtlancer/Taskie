@@ -360,7 +360,8 @@ const dictionaryCandidates = computed(() => identityKey(form.value.word) === ide
 const dictionaryPronunciations = computed(() => identityKey(form.value.word) === identityKey(activeMatch.value?.word) ? activeMatch.value?.pronunciations || [] : []);
 const alreadyInBook = computed(() => Boolean(existingEntry.value));
 function resolveEntry(entry, ready) {
-  existingEntry.value = entry;
+  // Keep a freshly collected entry locked while the learning panel is reloading or retrying.
+  if (ready || entry) existingEntry.value = entry;
   entryReady.value = ready;
   if (ready && !entry && matches.value.length > 0 && identityKey(form.value.word) === identityKey(query.value) &&
     identityKey(matches.value[0].word) !== identityKey(form.value.word)) {

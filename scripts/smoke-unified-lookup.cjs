@@ -125,8 +125,16 @@ async function main() {
         await dialog.locator('[data-dictionary-entry-notice]').getByText(/当前管理：LATEWORD/).waitFor();
         assert.equal(await dialog.getByLabel('英文词条 *', { exact: true }).inputValue(), 'LATEWORD');
         assert.equal(await dialog.getByLabel('中文释义', { exact: true }).inputValue(), '');
+        // Even if the post-save learning refresh fails once, keep the entry marked collected
+        // without flashing back the create form or duplicate add button, then recover on retry.
+        await page.route(`**/api/children/${child.id}/word-entry-learning?*text=LATEWORD*`, route =>
+          route.fulfill({ status: 503, json: { error: '学习状态暂不可用' } }), { times: 1 });
         releaseSave();
         await dialog.getByText('成功将「LATEWORD」加入单词本！', { exact: true }).waitFor();
+        await dialog.getByRole('alert').filter({ hasText: '学习状态暂不可用' }).waitFor();
+        assert.equal(await dialog.getByRole('button', { name: '加入单词本', exact: true }).count(), 0);
+        assert.equal(await dialog.getByRole('button', { name: '关闭', exact: true }).count(), 2);
+        await dialog.getByRole('button', { name: '重试读取学习状态', exact: true }).tap();
         await dialog.locator('[data-word-entry-learning]').getByText('「LATEWORD」· 手工标记：未掌握', { exact: true }).waitFor();
         assert.equal((await api('GET', `/english-words?child_id=${child.id}`)).filter(word => word.word === 'lateword').length, 0);
         await page.keyboard.press('Escape'); await dialog.waitFor({ state: 'detached' });
