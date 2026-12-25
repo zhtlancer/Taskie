@@ -33,7 +33,7 @@
       <p v-if="queryError" role="alert" class="text-sm text-amber-700 dark:text-amber-300">{{ queryError }}</p>
       <LookupHistory :entries="recentQueries" :language="unified ? undefined : 'en'" :notice="historyNotice" :disabled="busy || composing"
         @pick="pickHistory" @clear="clearHistory(unified ? undefined : 'en')" />
-      <LookupCollectionSummary :entries="collectedEntries" :disabled="busy" />
+      <LookupCollectionSummary :entries="collectedEntries" :child-id="childId" :disabled="busy" @busy="collectionBusy = $event" @navigate="navigateTo" />
 
       <DictionaryIndexNotice v-if="lookingUp" />
 
@@ -295,6 +295,7 @@ const props = defineProps({
 const emit = defineEmits(['update:modelValue', 'added', 'switch-query']);
 const store = useEnglishWordStore();
 const { entries: collectedEntries, collect } = useLookupCollection(() => [props.modelValue, props.childId, store.scopeGeneration]);
+const collectionBusy=ref(false);
 const router = useRouter();
 const isParent = ref(currentRole() === 'parent');
 
@@ -314,7 +315,7 @@ const audioError = ref('');
 const articleWord = ref('');
 const saving = ref(false), entryBusy = ref(false), existingEntry = ref(null), entryReady = ref(false), entryRefresh = ref(0);
 const navigating = ref(false), navigationError = ref('');
-const busy = computed(() => saving.value || entryBusy.value || navigating.value);
+const busy = computed(() => saving.value || entryBusy.value || navigating.value || collectionBusy.value);
 const saveError = ref(''), saveNotice = ref('');
 const serverCaseVariants = ref([]);
 
@@ -349,6 +350,7 @@ function reset() {
   stopDictionaryAudio();
   lookingUp.value = false;
   saving.value = false; entryBusy.value = false; existingEntry.value = null; entryReady.value = false;
+  collectionBusy.value = false;
   lookupDone.value = false;
   lookupError.value = '';
   audioError.value = '';

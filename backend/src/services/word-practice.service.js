@@ -16,6 +16,28 @@ class WordPracticeService {
     this.tests.child(childId,actor);
     return require('../utils/word-practice-history').wordPracticeHistory(this.db,childId,query);
   }
+  entryCollectPreview(childId, data, actor) {
+    this.tests.child(childId, actor);
+    const { entrySelections, prepareEntryCollection } = require('../utils/word-practice-entry-collect');
+    return prepareEntryCollection(this, childId, entrySelections(data.selections));
+  }
+  collectEntries(childId, data, actor) {
+    this.tests.child(childId, actor);
+    const { entrySelections, prepareEntryCollection } = require('../utils/word-practice-entry-collect');
+    const selections = entrySelections(data.selections);
+    if (typeof data.request_id !== 'string' || !/^[a-f0-9]{64}$/.test(data.expected_revision || '')) throw fail(400, '请先核对所选词条再收集');
+    if (data.skip_invalid !== undefined && typeof data.skip_invalid !== 'boolean') throw fail(400, '请确认异常词条的处理方式');
+    const body = { request_id:data.request_id, child_id:childId, selections, expected_revision:data.expected_revision, skip_invalid:data.skip_invalid === true };
+    return this.db.transaction(() => formSubmission(this.db, { body, user:actor }, 'word-practice-entry-collect', childId, () => {
+      const preview = prepareEntryCollection(this, childId, selections);
+      if (preview.revision !== body.expected_revision) throw fail(409, '词条或加练清单已变化，请重新检查后确认');
+      if (preview.invalid_count && !body.skip_invalid) throw fail(400, '请明确确认跳过异常词条后再收集');
+      if (!preview.capacity) throw fail(400, '待练清单容量不足，请先整理清单');
+      const results = preview.items.filter(item => item.status === 'ready').flatMap(item =>
+        this.collect(childId, item.language, item.entry_id, [item.skill]).map(row => ({ ...item, ...row })));
+      return { id:childId, child_id:childId, results, items:preview.items, replayed:false };
+    }, () => ({ id:childId, child_id:childId, results:[], items:[], replayed:true })))();
+  }
   historyCollectPreview(childId, data, actor) {
     this.tests.child(childId, actor);
     return require('../utils/word-practice-history-collect').prepareHistoryCollection(this, childId, data.item_ids);

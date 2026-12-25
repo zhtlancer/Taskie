@@ -1,5 +1,11 @@
 const { generationWrite } = require('../utils/data-generation');
 module.exports = async function wordPracticeRoutes(app, { wordPracticeService: practice }) {
+  app.post('/children/:id/word-practice/collect-preview', async (request, reply) => {
+    try { return practice.entryCollectPreview(request.params.id, request.body || {}, request.user); }
+    catch (error) { return reply.code(error.status || 500).send({ error:error.message || '词条核对失败' }); }
+  });
+  app.post('/children/:id/word-practice/collect-entries', generationWrite(app, request =>
+    practice.collectEntries(request.params.id, request.body || {}, request.user)));
   app.get('/children/:id/word-practice-history', async(request,reply)=>{
     try{return practice.history(request.params.id,request.query || {},request.user);}
     catch(error){return reply.code(error.status || 500).send({error:error.message || '加练历史读取失败'});}

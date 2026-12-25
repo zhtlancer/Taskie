@@ -42,7 +42,7 @@
           <p v-if="queryError" role="alert" class="mt-2 text-sm text-amber-700 dark:text-amber-300">{{ queryError }}</p>
           <LookupHistory class="mt-2" :entries="recentQueries" :language="unified ? undefined : 'zh'" :notice="historyNotice" :disabled="busy || composing"
             @pick="pickHistory" @clear="clearHistory(unified ? undefined : 'zh')" />
-          <LookupCollectionSummary class="mt-2" :entries="collectedEntries" :disabled="busy" />
+          <LookupCollectionSummary class="mt-2" :entries="collectedEntries" :child-id="childId" :disabled="busy" @busy="collectionBusy = $event" @navigate="navigateTo" />
 
           <!-- Quick Suggestion Character Pills for phone and tablet -->
           <div class="flex flex-wrap items-center gap-1.5 mt-2">
@@ -216,6 +216,7 @@ const emit = defineEmits(['update:modelValue', 'added', 'switch-query']);
 
 const characterStore = useCharacterStore();
 const { entries: collectedEntries, collect } = useLookupCollection(() => [props.modelValue, props.childId, characterStore.scopeGeneration]);
+const collectionBusy=ref(false);
 const router = useRouter();
 async function navigateTo(target) {
   if (busy.value) return;
@@ -254,7 +255,7 @@ const selectedIndex = ref(0);
 const dynamicStrokes = ref(null);
 const isSubmitting = ref(false), entryBusy = ref(false), entryReady = ref(false), existingEntry = ref(null), entryRefresh = ref(0);
 const navigating = ref(false);
-const busy = computed(() => isSubmitting.value || entryBusy.value || navigating.value);
+const busy = computed(() => isSubmitting.value || entryBusy.value || navigating.value || collectionBusy.value);
 function resolveEntry(value, ready) { existingEntry.value = value; entryReady.value = ready; }
 function syncEntry() { characterStore.fetchCharacters(props.childId); }
 watch(entry, () => { existingEntry.value = null; entryReady.value = false; lastCollected.value = ''; }, { flush: 'sync' });
@@ -274,6 +275,7 @@ function invalidateSubmission() {
   submitSerial++;
   isSubmitting.value = false;
   navigating.value = false;
+  collectionBusy.value = false;
   clearToast();
   lastCollected.value = '';
 }
