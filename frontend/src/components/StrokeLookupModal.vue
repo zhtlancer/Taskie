@@ -40,6 +40,8 @@
             <button type="button" :disabled="busy || composing || !inputRaw.trim()" class="ui-button-primary min-h-11" @click="onInputConfirm">查询</button>
           </div>
           <p v-if="queryError" role="alert" class="mt-2 text-sm text-amber-700 dark:text-amber-300">{{ queryError }}</p>
+          <LookupHistory class="mt-2" :entries="recentQueries" :language="unified ? undefined : 'zh'" :notice="historyNotice" :disabled="busy || composing"
+            @pick="pickHistory" @clear="clearHistory(unified ? undefined : 'zh')" />
 
           <!-- Quick Suggestion Character Pills for phone and tablet -->
           <div class="flex flex-wrap items-center gap-1.5 mt-2">
@@ -168,6 +170,9 @@
           </p>
         </div>
       </div>
+    <template v-if="entry && (isAlreadyInBook || lastCollected === entry)" #footer>
+      <button type="button" :disabled="busy" class="ui-button-primary" @click="continueLookup">继续查下一个</button>
+    </template>
   </UiDialog>
 </template>
 
@@ -175,6 +180,8 @@
 import UiDialog from './UiDialog.vue';
 import WordEntryLearningPanel from './WordEntryLearningPanel.vue';
 import WordBookSelect from './WordBookSelect.vue';
+import LookupHistory from './LookupHistory.vue';
+import { useLookupHistory } from '../composables/useLookupHistory.js';
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue';
 import { useRouter } from 'vue-router';
 import HanziGrid from './HanziGrid.vue';
@@ -231,6 +238,8 @@ const isOpen = computed({
 });
 
 const charInputRef = ref(null);
+const { entries: recentQueries, notice: historyNotice, remember: rememberQuery, clear: clearHistory } = useLookupHistory(() => props.childId);
+const lastCollected = ref('');
 const inputRaw = ref(props.initialChar);
 const selectedBook = ref('');
 // The entry is what gets added: the Chinese characters typed, a character or a word.
@@ -244,7 +253,7 @@ const navigating = ref(false);
 const busy = computed(() => isSubmitting.value || entryBusy.value || navigating.value);
 function resolveEntry(value, ready) { existingEntry.value = value; entryReady.value = ready; }
 function syncEntry() { characterStore.fetchCharacters(props.childId); }
-watch(entry, () => { existingEntry.value = null; entryReady.value = false; }, { flush: 'sync' });
+watch(entry, () => { existingEntry.value = null; entryReady.value = false; lastCollected.value = ''; }, { flush: 'sync' });
 const toastMessage = ref('');
 const toastError = ref(false);
 const newCategories = ref([]);
@@ -262,6 +271,7 @@ function invalidateSubmission() {
   isSubmitting.value = false;
   navigating.value = false;
   clearToast();
+  lastCollected.value = '';
 }
 
 function handleScopeChange() {
@@ -361,17 +371,34 @@ function onInputConfirm(event) {
     if (result.language === 'en') { emit('switch-query', result); return; }
   }
   onInputChanged();
+  if (entry.value) rememberQuery(entry.value);
   entryRefresh.value++;
 }
 
 function selectChar(text) {
   if (busy.value) return;
+  clearToast();
   playClick();
   inputRaw.value = text;
   queryError.value = '';
   entry.value = text;
   selectedIndex.value = 0;
   dynamicStrokes.value = null;
+  rememberQuery(text);
+}
+
+function continueLookup() {
+  if (busy.value || !charInputRef.value) return;
+  charInputRef.value.focus({ preventScroll: true });
+  charInputRef.value.select();
+  charInputRef.value.scrollIntoView({ block: 'center', behavior: 'instant' });
+}
+function pickHistory(item) {
+  if (busy.value || composing.value) return;
+  rememberQuery(item.text);
+  if (props.unified && item.language === 'en') { emit('switch-query', item); return; }
+  selectChar(item.text);
+  entryRefresh.value++;
 }
 
 function clearInput() {
@@ -396,6 +423,9 @@ function onGridReady(data) {
 async function onAddToBook() {
   playClick();
   if (!entry.value || busy.value || !entryReady.value || isAlreadyInBook.value) return;
+  // Record the deliberate action now, never from a late response after another
+  // window has cleared its history.
+  rememberQuery(entry.value);
 
   clearToast();
   isSubmitting.value = true;
@@ -417,6 +447,7 @@ async function onAddToBook() {
     });
 
     if (!matches()) return;
+    lastCollected.value = targetEntry;
     toastMessage.value = res.alreadyExists
       ? `✅ 「${targetEntry}」已在生字生词本`
       : `🌟 成功将「${targetEntry}」加入生字生词本！`;

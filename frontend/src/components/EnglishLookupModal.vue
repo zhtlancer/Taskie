@@ -5,6 +5,7 @@
       <!-- Lookup search bar -->
       <form class="flex flex-wrap gap-2" @submit.prevent="submitLookup">
         <input
+          ref="queryInputRef"
           v-model="query"
           :aria-label="unified ? '汉字或英文' : undefined"
           type="text"
@@ -30,6 +31,8 @@
         </button>
       </form>
       <p v-if="queryError" role="alert" class="text-sm text-amber-700 dark:text-amber-300">{{ queryError }}</p>
+      <LookupHistory :entries="recentQueries" :language="unified ? undefined : 'en'" :notice="historyNotice" :disabled="busy || composing"
+        @pick="pickHistory" @clear="clearHistory(unified ? undefined : 'en')" />
 
       <DictionaryIndexNotice v-if="lookingUp" />
 
@@ -228,6 +231,7 @@
 
     <template #footer>
       <button type="button" :disabled="busy" class="ui-button-secondary" @click="close">{{ alreadyInBook ? '关闭' : '取消' }}</button>
+      <button v-if="alreadyInBook" type="button" :disabled="busy" class="ui-button-primary" @click="continueLookup">继续查下一个</button>
       <button
         v-if="!alreadyInBook"
         type="button"
@@ -255,6 +259,8 @@ import { useRouter } from 'vue-router';
 import UiDialog from './UiDialog.vue';
 import WordEntryLearningPanel from './WordEntryLearningPanel.vue';
 import WordBookSelect from './WordBookSelect.vue';
+import LookupHistory from './LookupHistory.vue';
+import { useLookupHistory } from '../composables/useLookupHistory.js';
 import EnglishPronunciations from './EnglishPronunciations.vue';
 import DictionaryIndexNotice from './DictionaryIndexNotice.vue';
 import DictionaryArticleDrawer from './DictionaryArticleDrawer.vue';
@@ -289,6 +295,8 @@ const router = useRouter();
 const isParent = ref(currentRole() === 'parent');
 
 const query = ref('');
+const queryInputRef = ref(null);
+const { entries: recentQueries, notice: historyNotice, remember: rememberQuery, clear: clearHistory } = useLookupHistory(() => props.childId);
 const composing = ref(false), queryError = ref('');
 const lookingUp = ref(false);
 const lookupDone = ref(false);
@@ -383,6 +391,19 @@ watch(() => form.value.word, () => {
 function close() {
   if (!busy.value) emit('update:modelValue', false);
 }
+function continueLookup() {
+  if (busy.value || !queryInputRef.value) return;
+  // Keep focus inside the tap handler so touch browsers can open their keyboard.
+  queryInputRef.value.focus({ preventScroll: true });
+  queryInputRef.value.select();
+  queryInputRef.value.scrollIntoView({ block: 'center', behavior: 'instant' });
+}
+function pickHistory(item) {
+  if (busy.value || composing.value) return;
+  rememberQuery(item.text);
+  query.value = item.text;
+  runLookup(item.text);
+}
 async function navigateTo(target) {
   if (busy.value) return;
   if (router.resolve(target).fullPath === router.currentRoute.value.fullPath) { emit('update:modelValue', false); return; }
@@ -468,10 +489,11 @@ async function runLookup(raw) {
   if (props.unified) {
     const result = lookupQuery(raw);
     if (result.error) { queryError.value = result.error; return; }
-    if (result.language === 'zh') { emit('switch-query', result); return; }
+    if (result.language === 'zh') { rememberQuery(result.text); emit('switch-query', result); return; }
   }
   const clean = normalizeWordDisplay(raw);
   if (!clean) return;
+  rememberQuery(clean);
   suggestList.value = [];
   clearTimeout(suggestTimer);
   suggestSerial++;
@@ -545,6 +567,7 @@ async function saveWord() {
     saveError.value = '请输入有效的英文单词或短语';
     return;
   }
+  rememberQuery(form.value.word);
   saving.value = true;
   saveError.value = '';
   saveNotice.value = '';

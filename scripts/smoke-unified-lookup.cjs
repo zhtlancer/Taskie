@@ -45,12 +45,22 @@ async function main() {
         let input = dialog.getByLabel('汉字或英文', { exact: true });
         await input.waitFor(); await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '汉字或英文');
         assert.equal(await input.inputValue(), '', 'homepage lookup starts empty');
+        const history = dialog.getByRole('region', { name: '最近查询', exact: true });
+        await history.getByText('暂无查询记录', { exact: true }).waitFor();
+        async function checkContinue(text) {
+          await dialog.getByRole('button', { name: '继续查下一个', exact: true }).tap();
+          assert.deepEqual(await input.evaluate(el => ({ focused: el === document.activeElement, start: el.selectionStart, end: el.selectionEnd, value: el.value,
+            visible: el.getBoundingClientRect().top >= 0 && el.getBoundingClientRect().bottom <= innerHeight })),
+          { focused: true, start: 0, end: text.length, value: text, visible: true });
+          assert.equal(await page.evaluate(() => document.body.style.overflow), 'hidden');
+        }
         let dictionaryReads = 0;
         page.on('request', r => { if (new URL(r.url()).pathname.startsWith('/api/dictionary/lookup')) dictionaryReads++; });
         await input.fill('学apple'); await dialog.getByRole('button', { name: '查询', exact: true }).tap();
         await dialog.getByRole('alert').getByText(/中英混合/).waitFor();
         assert.equal(await dialog.getByRole('button', { name: /加入生字生词本/ }).isDisabled(), true);
         assert.equal(dictionaryReads, 0);
+        await history.getByText('暂无查询记录', { exact: true }).waitFor();
 
         // Pinyin during composition must not switch to English or issue dictionary reads.
         await input.dispatchEvent('compositionstart'); await input.fill('chuntian'); await input.press('Enter');
@@ -58,6 +68,8 @@ async function main() {
         await input.fill('春天'); await input.dispatchEvent('compositionend', { data: '春天' });
         await dialog.getByRole('button', { name: /加入生字生词本/ }).tap();
         await dialog.getByText(/成功将「春天」加入/).waitFor();
+        await history.getByRole('button', { name: '重新查询 春天', exact: true }).waitFor();
+        await checkContinue('春天');
         assert.deepEqual((await api('GET', `/characters?child_id=${child.id}`)).map(item => item.char), ['春天']);
 
         // Submitting English replaces the content, carries the complete input and queries automatically.
@@ -80,6 +92,8 @@ async function main() {
         assert.equal(await input.isDisabled(), true);
         assert.equal(await dialog.getByLabel('英文词条 *', { exact: true }).isDisabled(), true);
         assert.equal(await dialog.getByRole('button', { name: '查询', exact: true }).isDisabled(), true);
+        assert.equal(await history.getByRole('button', { name: '清空查询记录', exact: true }).isDisabled(), true);
+        assert.equal(await history.getByRole('button', { name: '重新查询 春天', exact: true }).isDisabled(), true);
         release(); await bounded(doneSave);
         await dialog.getByText('成功将「record」加入单词本！', { exact: true }).waitFor();
         await dialog.getByText('✅ 已在单词本中', { exact: true }).waitFor();
@@ -88,6 +102,17 @@ async function main() {
         assert.equal(await dialog.getByRole('button', { name: '加入单词本', exact: true }).count(), 0);
         await dialog.getByRole('button', { name: '修改要求', exact: true }).waitFor({ state: 'visible' });
         assert.equal(await dialog.getByRole('button', { name: '加入今日加练', exact: true }).isEnabled(), true);
+        await history.getByRole('button', { name: '重新查询 春天', exact: true }).waitFor();
+        await history.getByRole('button', { name: '重新查询 record', exact: true }).waitFor();
+        await checkContinue('record');
+        await history.getByRole('button', { name: '重新查询 春天', exact: true }).tap();
+        await dialog.getByText('已在生字生词本', { exact: true }).waitFor();
+        input = dialog.getByLabel('汉字或英文', { exact: true });
+        assert.equal(await input.inputValue(), '春天');
+        await history.getByRole('button', { name: '重新查询 record', exact: true }).tap();
+        await dialog.getByText('✅ 已在单词本中', { exact: true }).waitFor();
+        input = dialog.getByLabel('汉字或英文', { exact: true });
+        assert.equal(await input.inputValue(), 'record');
         const saved = (await api('GET', `/english-words?child_id=${child.id}`));
         assert.equal(saved.length, 1); assert.equal(saved[0].word, 'record'); assert.equal(saved[0].definition_zh, '课堂记录');
         assert.equal(await page.evaluate(() => document.body.style.overflow), 'hidden');
@@ -173,11 +198,84 @@ async function main() {
         release(); await bounded(doneRead);
         input = dialog.getByLabel('汉字或英文', { exact: true });
         assert.equal(await input.inputValue(), '秋天'); assert.equal(await dialog.getByText('录入英语单词本', { exact: true }).count(), 0);
+        await history.getByRole('button', { name: '重新查询 秋天', exact: true }).waitFor();
         await page.evaluate(() => window.dispatchEvent(new Event('taskie:data-restored')));
         await dialog.waitFor({ state: 'detached' });
         await opener.tap(); await dialog.getByLabel('汉字或英文', { exact: true }).waitFor();
         assert.equal(await dialog.getByLabel('汉字或英文', { exact: true }).inputValue(), '');
+        // Queries persist across page reloads and remain distinct by case.
+        await page.keyboard.press('Escape'); await dialog.waitFor({ state: 'detached' });
+        await page.reload({ waitUntil: 'domcontentloaded' }); await opener.tap();
+        await history.getByRole('button', { name: '重新查询 春天', exact: true }).waitFor();
+        await history.getByRole('button', { name: '重新查询 record', exact: true }).waitFor();
+        await history.getByRole('button', { name: '清空查询记录', exact: true }).tap();
+        await history.getByText('暂无查询记录', { exact: true }).waitFor();
+        input = dialog.getByLabel('汉字或英文', { exact: true });
+        await input.fill('May'); await dialog.getByRole('button', { name: '查询', exact: true }).tap();
+        await history.getByRole('button', { name: '重新查询 May', exact: true }).waitFor();
+        await input.fill('may'); await dialog.getByRole('button', { name: '查询', exact: true }).tap();
+        await history.getByRole('button', { name: '重新查询 may', exact: true }).waitFor();
+        await history.getByRole('button', { name: '重新查询 May', exact: true }).waitFor();
+        await page.keyboard.press('Escape'); await dialog.waitFor({ state: 'detached' });
+        if (role === 'parent') {
+          const other = await api('POST', '/children', { name: `另一个孩子${width}` });
+          await page.goto(`${base}/child/${other.id}/today`, { waitUntil: 'domcontentloaded' }); await opener.tap();
+          await history.getByText('暂无查询记录', { exact: true }).waitFor();
+          await page.keyboard.press('Escape'); await dialog.waitFor({ state: 'detached' });
+          await page.goto(`${base}/child/${child.id}/today`, { waitUntil: 'domcontentloaded' }); await opener.tap();
+          await history.getByRole('button', { name: '重新查询 May', exact: true }).waitFor();
+        } else await opener.tap();
+        // A clear in another window can precede its storage event. The next query
+        // must read that empty list instead of resurrecting this window's old copy.
+        await page.evaluate(id => localStorage.removeItem(`taskie_lookup_history_v1_${encodeURIComponent(id)}`), child.id);
+        input = dialog.getByLabel('汉字或英文', { exact: true });
+        await input.fill('书'); await dialog.getByRole('button', { name: '查询', exact: true }).tap();
+        await history.getByRole('button', { name: '重新查询 书', exact: true }).waitFor();
+        assert.equal(await history.getByRole('button', { name: '重新查询 May', exact: true }).count(), 0);
+        await history.getByRole('button', { name: '清空查询记录', exact: true }).tap();
+        await history.getByText('暂无查询记录', { exact: true }).waitFor();
+        // Rendering and expanding a full history keeps long English phrases within
+        // the dialog, and clear persists across another reload.
+        await page.evaluate(id => {
+          const key = `taskie_lookup_history_v1_${encodeURIComponent(id)}`;
+          localStorage.setItem(key, JSON.stringify(Array.from({ length: 20 }, (_, i) => ({ language: 'en', text: i ? `historyword${i}` : 'w'.repeat(80) }))));
+          window.dispatchEvent(new StorageEvent('storage', { key }));
+        }, child.id);
+        await history.getByRole('button', { name: '重新查询 historyword5', exact: true }).waitFor();
+        assert.equal(await history.getByRole('button', { name: /^重新查询 / }).count(), 6);
+        await history.getByRole('button', { name: '展开其余 14 条', exact: true }).tap();
+        assert.equal(await history.getByRole('button', { name: /^重新查询 / }).count(), 20);
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+        await history.getByRole('button', { name: '清空查询记录', exact: true }).tap();
+        // Clear remains authoritative when a dictionary response finishes later.
+        let startLate, finishLate, releaseLate;
+        const lateStarted = new Promise(resolve => { startLate = resolve; });
+        const lateFinished = new Promise(resolve => { finishLate = resolve; });
+        const lateGate = new Promise(resolve => { releaseLate = resolve; });
+        release = releaseLate;
+        await page.route('**/api/dictionary/lookup?word=historyclear', async route => {
+          try { startLate(); await lateGate; await route.fulfill({ json: { exact_matches: [], suggestions: [] } }); }
+          finally { finishLate(); }
+        }, { times: 1 });
+        input = dialog.getByLabel('汉字或英文', { exact: true });
+        await input.fill('historyclear'); await dialog.getByRole('button', { name: '查询', exact: true }).tap();
+        await bounded(lateStarted);
+        await history.getByRole('button', { name: '清空查询记录', exact: true }).tap();
+        releaseLate(); await bounded(lateFinished);
+        await history.getByText('暂无查询记录', { exact: true }).waitFor();
+        await page.keyboard.press('Escape'); await dialog.waitFor({ state: 'detached' });
+        await page.reload({ waitUntil: 'domcontentloaded' }); await opener.tap();
+        await history.getByText('暂无查询记录', { exact: true }).waitFor();
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+        // Collecting a manually corrected spelling records that saved target as well,
+        // even when the search box still contains a different dictionary query.
+        input = dialog.getByLabel('汉字或英文', { exact: true });
+        await input.fill('manualsource'); await dialog.getByRole('button', { name: '查询', exact: true }).tap();
+        await dialog.getByLabel('英文词条 *', { exact: true }).fill('manualcollected');
+        await dialog.getByLabel('中文释义', { exact: true }).fill('手工收录测试');
+        await dialog.getByRole('button', { name: '加入单词本', exact: true }).tap();
+        await dialog.getByText('成功将「manualcollected」加入单词本！', { exact: true }).waitFor();
+        await history.getByRole('button', { name: '重新查询 manualcollected', exact: true }).waitFor();
         console.log(`PASS unified lookup ${browser.browserType().name()} ${role} ${width}/${theme}: IME, mixed-input rejection, Chinese/English collection, retry, duplicates, playback/article, save lock, stale read, restore and focus`);
       } finally { release(); await context.close(); }
     }
