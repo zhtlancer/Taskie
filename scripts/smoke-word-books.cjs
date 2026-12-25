@@ -100,8 +100,13 @@ async function main() {
         const collected = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === `/api/${lang === 'zh' ? 'characters' : 'english-words'}`);
         await lookup.getByRole('button', { name: lang === 'zh' ? /加入生字生词本/ : '加入单词本' }).click();
         const response = await collected; assert.equal(response.status(), 201); assert.equal((await response.json()).books[0].id, book.id);
-        if (lang === 'zh') await lookup.getByRole('button', { name: '关闭', exact: true }).click();
-        else await lookup.waitFor({ state: 'detached' });
+        if (lang === 'en') {
+          await lookup.getByText('✅ 已在单词本中', { exact: true }).waitFor();
+          await lookup.getByRole('button', { name: '继续查下一个', exact: true }).waitFor();
+          assert.equal(await lookup.isVisible(), true, 'collecting English keeps the lookup open');
+        }
+        await lookup.getByRole('button', { name: '关闭', exact: true }).last().click();
+        await lookup.waitFor({ state: 'detached' });
         await panel.getByRole('button', { name: '编辑词本', exact: true }).click();
         await page.getByRole('dialog', { name: '编辑词本', exact: true }).getByRole('button', { name: '删除词本', exact: true }).click();
         await page.getByRole('dialog', { name: '确认操作', exact: true }).getByRole('button', { name: '确认', exact: true }).click();

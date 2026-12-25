@@ -10,7 +10,7 @@
     "test": "node --test test/**/*.test.js"
   },
   "dependencies": {
-    "axios": "^1.7.7",
+    "axios": "^1.22.0",
     "canvas-confetti": "^1.9.3",
     "chart.js": "^4.4.4",
     "cnchar": "^3.2.6",
@@ -28,6 +28,6 @@
     "hanzi-writer-data": "2.0.1",
     "postcss": "^8.4.47",
     "tailwindcss": "^3.4.13",
-    "vite": "^6.4.5"
+    "vite": "^6.4.6"
   }
 }
