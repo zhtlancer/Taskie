@@ -222,9 +222,9 @@ async function main() {
             original = route.request().postDataJSON(); const result = await route.fetch(); assert.equal(result.status(),200); await route.abort('failed');
           },{times:1});
           await editor.getByRole('button',{name:'确认加入后续学习',exact:true}).click();
-          await editor.getByRole('button',{name:'按原内容重试',exact:true}).waitFor();
+          await editor.getByRole('button',{name:'按原内容重试',exact:true,disabled:false}).waitFor();
           c.db.prepare('UPDATE word_study_states SET stage = 2 WHERE english_word_id = ?').run(upper.id);
-          await page.keyboard.press('Escape');
+          await page.keyboard.press('Escape'); await editor.waitFor({state:'detached'});
           await panel.getByRole('button',{name:'需要重新学习',exact:true}).click();
           editor = page.getByRole('dialog',{name:'需要重新学习',exact:true});
           await editor.getByRole('button',{name:'恢复草稿',exact:true}).click();

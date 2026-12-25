@@ -168,7 +168,10 @@ async function main() {
         // Accept on yesterday, deliver after midnight, before the slow history read.
         await page.route('**/api/word-study/items/*/attempts', async route => {
           const response = await route.fetch();
-          await midnight(page);
+          // Cross the business date while keeping this accepted HTTP request
+          // inside its real timeout; fastForward also fires Axios's deadline timer.
+          await midnight(page, 'pageshow');
+          await dialog.getByText('已经到新的一天，这次练习结束后会换成今天的清单', { exact: true }).waitFor();
           await route.fulfill({ response });
         });
       }
@@ -471,7 +474,7 @@ async function main() {
     try {
       await page.getByRole('button', { name: '独立完成', exact: true }).click();
       await signal(ready);
-      await midnight(page);
+      await midnight(page, 'pageshow');
       await page.getByRole('dialog').getByText('已经到新的一天，这次练习结束后会换成今天的清单', { exact: true }).waitFor();
       assert.equal(await page.getByRole('button', { name: '关闭练习', exact: true }).isDisabled(), true);
     } finally { release(); }

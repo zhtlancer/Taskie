@@ -215,7 +215,12 @@ async function main() {
     await page.getByRole('dialog').getByRole('alert').waitFor(); await page.getByRole('dialog').getByRole('button', { name: '关闭', exact: true }).click();
     await page.reload({ waitUntil: 'networkidle' });
     const pending = page.getByRole('complementary', { name: '待确认请求', exact: true });
+    // Starting a retry temporarily hides its active pending entry. Wait for the
+    // server acknowledgement, not that disappearance or the already-updated balance.
+    const retryResponse = page.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === `/api/children/${child.id}/redemptions`);
     await pending.getByRole('button', { name: '确认这次操作', exact: true }).click();
+    assert.equal((await retryResponse).status(), 201);
+    await page.getByText('操作已确认。', { exact: true }).waitFor();
     await page.locator('[data-rewards-balance]').getByText('40 分', { exact: true }).waitFor(); await pending.waitFor({ state: 'detached' });
     assert.deepEqual(bodies[0], bodies[1]); assert.equal((await api('GET', `/children/${child.id}/redemptions`)).length, 1);
     for (const [method, url] of [['GET', `/children/${other.id}/stats`], ['GET', `/children/${other.id}/redemptions`], ['POST', '/reward-items']]) {

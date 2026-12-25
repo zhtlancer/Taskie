@@ -39,9 +39,9 @@ async function main(){
    await dialog.getByRole('button',{name:'恢复草稿'}).click();assert.equal(await dialog.getByLabel('撤销原因').inputValue(),'活动取消，退回原积分');
    await screenshot(page,`refund-${width}-${theme}`);
    let loseRefund=true;
-   const refundRoute=async route=>{if(loseRefund){loseRefund=false;await route.fetch();await route.abort();}else await route.continue();};
+   const refundRoute=async route=>{if(loseRefund){loseRefund=false;const response=await route.fetch();assert.equal(response.status(),200,await response.text());await route.abort();}else await route.continue();};
    await page.route(`**/api/redemptions/${redemption.id}/refund`,refundRoute);
-   await dialog.getByRole('button',{name:'确认撤销并退分',exact:true}).click();await dialog.getByRole('button',{name:'按原内容重试'}).waitFor();
+   await dialog.getByRole('button',{name:'确认撤销并退分',exact:true}).click();await dialog.getByRole('button',{name:'按原内容重试',disabled:false}).waitFor();
    assert.equal(await dialog.getByLabel('撤销原因').isDisabled(),true);
    assert.equal(app.services.rewardsService.getAvailablePoints(child.id),100);
    await dialog.getByRole('button',{name:'按原内容重试'}).click();await dialog.waitFor({state:'hidden'});await page.unroute(`**/api/redemptions/${redemption.id}/refund`,refundRoute);
@@ -55,7 +55,7 @@ async function main(){
    await dialog.getByRole('button',{name:'恢复草稿'}).click();assert.equal(await dialog.getByLabel('选择学科').inputValue(),'英语');
    let loseMistake=true;const mistakeBodies=[];
    const mistakeRoute=async route=>{if(route.request().method()!=='POST')return route.continue();mistakeBodies.push(route.request().postDataJSON());if(loseMistake){loseMistake=false;await route.fetch();await route.abort();}else await route.continue();};
-   await page.route('**/api/mistakes',mistakeRoute);await dialog.getByRole('button',{name:'保存记录',exact:true}).click();await dialog.getByRole('button',{name:'按原内容重试'}).waitFor();
+   await page.route('**/api/mistakes',mistakeRoute);await dialog.getByRole('button',{name:'保存记录',exact:true}).click();await dialog.getByRole('button',{name:'按原内容重试',disabled:false}).waitFor();
    await page.reload({waitUntil:'networkidle'});await page.getByRole('button',{name:'文字录入',exact:false}).click();dialog=page.getByRole('dialog',{name:'✍️ 添加纯文字错题记录',exact:true});
    await dialog.getByRole('button',{name:'恢复草稿'}).click();await dialog.getByRole('button',{name:'按原内容重试'}).click();await dialog.waitFor({state:'hidden'});await page.unroute('**/api/mistakes',mistakeRoute);
    assert.equal(mistakeBodies.length,2);assert.deepEqual(mistakeBodies[0],mistakeBodies[1]);assert.equal(db.prepare('SELECT COUNT(*) n FROM mistake_records WHERE child_id = ? AND description = ?').get(child.id,'弱网错题唯一记录').n,1);
@@ -140,7 +140,7 @@ async function main(){
    assert.equal(await dialog.getByLabel('作业内容',{exact:true}).inputValue(),'需要恢复的课程作业');assert.equal(await dialog.getByLabel('奖励积分',{exact:true}).inputValue(),'23');
    let loseHomework=true;const homeworkBodies=[];
    const homeworkRoute=async route=>{if(route.request().method()!=='POST')return route.continue();homeworkBodies.push(route.request().postDataJSON());if(loseHomework){loseHomework=false;await route.fetch();await route.abort();}else await route.continue();};
-   await page.route(`**/api/children/${child.id}/homework`,homeworkRoute);await dialog.getByRole('button',{name:'保存',exact:true}).click();await dialog.getByRole('button',{name:'按原内容重试'}).waitFor();await dialog.getByRole('button',{name:'按原内容重试'}).click();await dialog.waitFor({state:'hidden'});await page.unroute(`**/api/children/${child.id}/homework`,homeworkRoute);
+   await page.route(`**/api/children/${child.id}/homework`,homeworkRoute);await dialog.getByRole('button',{name:'保存',exact:true}).click();await dialog.getByRole('button',{name:'按原内容重试',disabled:false}).waitFor();await dialog.getByRole('button',{name:'按原内容重试'}).click();await dialog.waitFor({state:'hidden'});await page.unroute(`**/api/children/${child.id}/homework`,homeworkRoute);
    assert.deepEqual(homeworkBodies[0],homeworkBodies[1]);assert.equal(db.prepare('SELECT COUNT(*) n FROM homework_records WHERE child_id = ? AND content = ?').get(child.id,'需要恢复的课程作业').n,1);
    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
    pass(`${width}/${theme}: homework course, dates and points recover; lost response creates one record and task`);

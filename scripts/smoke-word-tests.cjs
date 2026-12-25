@@ -17,6 +17,19 @@ async function fillSpelling(page, text) {
   await input.focus();
   await input.pressSequentially(text);
 }
+// Hard navigation is fixture setup, not a read-cancellation assertion. WebKit
+// can misclassify new XHRs from the departing document as access-control errors
+// (microsoft/playwright#43120). Let history render its settled state first; the
+// explicit cross-child SPA cancellation case below still holds and cancels a read.
+async function settleHistory(page) {
+  if (new URL(page.url()).pathname.endsWith('/word-test'))
+    await page.getByRole('region', { name: '自测记录', exact: true })
+      .getByRole('button', { name: '刷新记录', exact: true, disabled: false }).waitFor();
+}
+async function navigate(page, url) {
+  await settleHistory(page);
+  return url ? page.goto(url, { waitUntil: 'domcontentloaded' }) : page.reload({ waitUntil: 'domcontentloaded' });
+}
 async function eventually(fn) {
   for (let i = 0; i < 100; i++) {
     if (await fn()) return;
@@ -127,8 +140,8 @@ async function main() {
       }, token);
       const page = await context.newPage();
       page.setDefaultTimeout(20000);
-      page.on('pageerror', (error) => errors.push(error.message));
-      await page.goto(`${base}/child/${child.id}/characters`, { waitUntil: 'domcontentloaded' });
+      page.on('pageerror', (error) => errors.push(`${error.name}: ${error.message} @ ${page.url()}`));
+      await navigate(page, `${base}/child/${child.id}/characters`);
       await page.getByLabel('按词本筛选', { exact: true }).selectOption(a.id);
       await page.getByRole('link', { name: '按此词本自测', exact: true }).click();
       const start = page.getByRole('button', { name: '开始自测', exact: true });
@@ -156,7 +169,7 @@ async function main() {
         await page.getByRole('button', { name: '重试确认创建', exact: true }).waitFor({ timeout: 30000 });
         release();
         release = null;
-        await page.reload({ waitUntil: 'domcontentloaded' });
+        await navigate(page);
         await page.getByRole('button', { name: '重试确认创建', exact: true }).click();
       } else await start.click();
       const question = page.locator('[data-word-test-question]');
@@ -200,7 +213,7 @@ async function main() {
         await page.getByRole('button', { name: '重试确认答案', exact: true }).waitFor({ timeout: 30000 });
         release();
         release = null;
-        await page.reload({ waitUntil: 'domcontentloaded' });
+        await navigate(page);
       } else {
         await question.getByRole('button', { name: '还不熟', exact: true }).click();
         await page.getByRole('button', { name: '下一题', exact: true }).click();
@@ -213,7 +226,7 @@ async function main() {
       assert.equal(tests.get(testId, parent).answered_count, 2);
       await page.getByRole('button', { name: '将错词标为易错', exact: true }).click();
       await page.getByRole('status').filter({ hasText: '易错标记：新增 1 项' }).waitFor();
-      await page.reload({ waitUntil: 'domcontentloaded' });
+      await navigate(page);
       await page.getByRole('heading', { name: '自测已完成 · 50%', exact: true }).waitFor();
       if (width === 320) {
         const h = held((url) => url.endsWith('/retry-wrong'));
@@ -223,7 +236,7 @@ async function main() {
         await page.getByRole('button', { name: '重试确认错题复测', exact: true }).waitFor({ timeout: 30000 });
         release();
         release = null;
-        await page.reload({ waitUntil: 'domcontentloaded' });
+        await navigate(page);
         await page.getByRole('button', { name: '重试确认错题复测', exact: true }).click();
       } else await page.getByRole('button', { name: '只复测错题', exact: true }).click();
       await question.getByRole('button', { name: '核对字形', exact: true }).waitFor();
@@ -236,7 +249,7 @@ async function main() {
       const input = question.getByLabel('输入拼写', { exact: true });
       await fillSpelling(page, 'may');
       const englishTest = new URL(page.url()).searchParams.get('test');
-      await page.reload({ waitUntil: 'domcontentloaded' });
+      await navigate(page);
       await input.waitFor();
       assert.equal(await input.locator('[data-spelling-cell]').allTextContents().then(values => values.join('')), 'may', 'unsubmitted spelling draft survives refresh');
       await page.getByRole('button', { name: '确认拼写', exact: true }).click();
@@ -260,7 +273,7 @@ async function main() {
       await page.evaluate(() => {
         document.documentElement.style.fontSize = '';
       });
-      await page.goto(`${base}/child/${child.id}/characters?lang=zh`, { waitUntil: 'domcontentloaded' });
+      await navigate(page, `${base}/child/${child.id}/characters?lang=zh`);
       await page.getByLabel('按词本筛选', { exact: true }).selectOption(a.id);
       await page.getByRole('link', { name: '最近自测：本词本正确 0/1 题', exact: true }).waitFor();
       // Two browser tabs racing a first answer must converge on the saved answer.
@@ -278,12 +291,8 @@ async function main() {
         );
         const tab = await context.newPage();
         await Promise.all([
-          page.goto(`${base}/child/${child.id}/word-test?language=en&test=${concurrent.id}`, {
-            waitUntil: 'domcontentloaded',
-          }),
-          tab.goto(`${base}/child/${child.id}/word-test?language=en&test=${concurrent.id}`, {
-            waitUntil: 'domcontentloaded',
-          }),
+          navigate(page, `${base}/child/${child.id}/word-test?language=en&test=${concurrent.id}`),
+          navigate(tab, `${base}/child/${child.id}/word-test?language=en&test=${concurrent.id}`),
         ]);
         await fillSpelling(page, 'May');
         await fillSpelling(tab, 'bad');
@@ -305,9 +314,7 @@ async function main() {
             },
             parent,
           );
-          await page.goto(`${base}/child/${child.id}/word-test?language=en&test=${shared.id}`, {
-            waitUntil: 'domcontentloaded',
-          });
+          await navigate(page, `${base}/child/${child.id}/word-test?language=en&test=${shared.id}`);
           await fillSpelling(page, 'May');
           tests.answer(
             shared.id,
@@ -346,15 +353,14 @@ async function main() {
           },
           parent,
         );
-        await page.goto(`${base}/child/${child.id}/word-test?language=en&test=${offline.id}`, {
-          waitUntil: 'domcontentloaded',
-        });
+        await navigate(page, `${base}/child/${child.id}/word-test?language=en&test=${offline.id}`);
         await fillSpelling(page, 'May');
+        await settleHistory(page);
         await context.setOffline(true);
         await page.getByRole('button', { name: '确认拼写', exact: true }).click();
         await page.getByRole('button', { name: '重试确认答案', exact: true }).waitFor({ timeout: 30000 });
         await context.setOffline(false);
-        await page.reload({ waitUntil: 'domcontentloaded' });
+        await navigate(page);
         await page.getByRole('button', { name: '重试确认答案', exact: true }).click();
         await page.getByRole('heading', { name: '自测已完成 · 100%', exact: true }).waitFor();
         await page.getByRole('button', { name: '新建自测', exact: true }).click();
@@ -376,13 +382,11 @@ async function main() {
           false,
           'restore clears pending attempts',
         );
-        await page.goto(`${base}/child/${other.id}/word-test?language=en`, { waitUntil: 'domcontentloaded' });
+        await navigate(page, `${base}/child/${other.id}/word-test?language=en`);
         await page.getByText('暂无词本，请先请家长在字词本整理来源。', { exact: true }).waitFor();
         assert.equal(await page.getByRole('button', { name: '开始自测', exact: true }).isDisabled(), true);
         // Slow reads from a previous child are cancelled and cannot fill the next child's page.
-        await page.goto(`${base}/child/${child.id}/word-test?language=en&test=${offline.id}`, {
-          waitUntil: 'domcontentloaded',
-        });
+        await navigate(page, `${base}/child/${child.id}/word-test?language=en&test=${offline.id}`);
         await page.getByRole('heading', { name: '自测已完成 · 100%', exact: true }).waitFor();
         const stale = held((url) => url === `/api/word-tests/${offline.id}`, 'GET');
         release = stale.release;
@@ -410,9 +414,7 @@ async function main() {
             },
             parent,
           );
-        await page.goto(`${base}/child/${child.id}/word-test?language=en&view=history`, {
-          waitUntil: 'domcontentloaded',
-        });
+        await navigate(page, `${base}/child/${child.id}/word-test?language=en&view=history`);
         const historyPanel = page.getByRole('region', { name: '自测记录', exact: true });
         await historyPanel.getByRole('button', { name: '加载更多记录', exact: true }).click();
         await eventually(() =>
@@ -423,12 +425,17 @@ async function main() {
         );
         // Child entry uses the same UI without any parent management controls.
         const childToken = c.app.jwt.sign({ role: 'child', child_id: child.id, epoch: c.app.sessionEpoch() });
+        const childHistory = page.waitForResponse(response => response.request().method() === 'GET' &&
+          new URL(response.url()).pathname === '/api/word-tests' && response.request().headers().authorization === `Bearer ${childToken}`);
         await page.evaluate((token) => {
           sessionStorage.removeItem('taskie_parent_token');
           sessionStorage.setItem('taskie_child_token', token);
           window.dispatchEvent(new Event('taskie:session-changed'));
         }, childToken);
-        await page.goto(`${base}/child/${child.id}/word-test?language=zh`, { waitUntil: 'domcontentloaded' });
+        const childHistoryResponse = await childHistory;
+        assert.equal(childHistoryResponse.status(), 200);
+        await childHistoryResponse.finished();
+        await navigate(page, `${base}/child/${child.id}/word-test?language=zh`);
         await page.getByLabel('自测词本「课内词本」', { exact: true }).check();
         await start.click();
         await question.getByRole('button', { name: '揭晓拼音', exact: true }).click();
@@ -440,7 +447,7 @@ async function main() {
       const strokeWord = chars.createCharacter({ child_id: child.id, char: '学校', pinyin: 'xué xiào' });
       books.add(strokeBook.id, { character_id: strokeWord.id }, parent);
       const strokeTest = tests.create({ child_id: child.id, language: 'zh', skill: 'recognize', book_ids: [strokeBook.id], request_id: requestId() }, parent);
-      await page.goto(`${base}/child/${child.id}/word-test?language=zh&test=${strokeTest.id}`, { waitUntil: 'domcontentloaded' });
+      await navigate(page, `${base}/child/${child.id}/word-test?language=zh&test=${strokeTest.id}`);
       for (const character of ['学', '校']) {
         await question.getByRole('button', { name: `查看「${character}」的笔画动画`, exact: true }).click();
         const animation = page.getByRole('dialog', { name: `笔画动画 ·「${character}」`, exact: true });

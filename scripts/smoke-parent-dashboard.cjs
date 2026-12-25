@@ -230,7 +230,11 @@ async function main() {
       const optionalUrls = [`**/api/children/${child.id}/current-timer`, `**/api/children/${child.id}/time-stats?*`, '**/api/outside-classes/stats?*', '**/api/daily-tasks?*'];
       for (const url of optionalUrls) await page.route(url, fail);
       await reload(); await card.locator('[data-partial-error]').waitFor();
-      for (const text of ['作业用时', '当前计时', '课外班概览', '待办摘要']) assert.ok((await card.locator('[data-partial-error]').innerText()).includes(text));
+      for (const text of ['作业用时', '当前计时', '课外班概览', '待办摘要']) {
+        // The optional reads settle independently; the first error is not the full summary.
+        await card.locator('[data-partial-error]').filter({ hasText: text }).waitFor();
+        assert.ok((await card.locator('[data-partial-error]').innerText()).includes(text));
+      }
       assert.equal(await state.count(), 0); await homeworkRow.getByRole('button', { name: '生成任务', exact: true, disabled: false }).waitFor();
       for (const url of optionalUrls) await page.unroute(url, fail);
       await card.getByRole('button', { name: '重新读取摘要', exact: true }).click(); await card.locator('[data-partial-error]').waitFor({ state: 'detached' });
