@@ -42,6 +42,7 @@
           <p v-if="queryError" role="alert" class="mt-2 text-sm text-amber-700 dark:text-amber-300">{{ queryError }}</p>
           <LookupHistory class="mt-2" :entries="recentQueries" :language="unified ? undefined : 'zh'" :notice="historyNotice" :disabled="busy || composing"
             @pick="pickHistory" @clear="clearHistory(unified ? undefined : 'zh')" />
+          <LookupCollectionSummary class="mt-2" :entries="collectedEntries" :disabled="busy" />
 
           <!-- Quick Suggestion Character Pills for phone and tablet -->
           <div class="flex flex-wrap items-center gap-1.5 mt-2">
@@ -182,6 +183,8 @@ import WordEntryLearningPanel from './WordEntryLearningPanel.vue';
 import WordBookSelect from './WordBookSelect.vue';
 import LookupHistory from './LookupHistory.vue';
 import { useLookupHistory } from '../composables/useLookupHistory.js';
+import LookupCollectionSummary from './LookupCollectionSummary.vue';
+import { useLookupCollection } from '../composables/useLookupCollection';
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue';
 import { useRouter } from 'vue-router';
 import HanziGrid from './HanziGrid.vue';
@@ -212,6 +215,7 @@ const props = defineProps({
 const emit = defineEmits(['update:modelValue', 'added', 'switch-query']);
 
 const characterStore = useCharacterStore();
+const { entries: collectedEntries, collect } = useLookupCollection(() => [props.modelValue, props.childId, characterStore.scopeGeneration]);
 const router = useRouter();
 async function navigateTo(target) {
   if (busy.value) return;
@@ -447,6 +451,7 @@ async function onAddToBook() {
     });
 
     if (!matches()) return;
+    if (!res.alreadyExists) collect('zh', res.character);
     lastCollected.value = targetEntry;
     toastMessage.value = res.alreadyExists
       ? `✅ 「${targetEntry}」已在生字生词本`

@@ -10,9 +10,11 @@ import { ref, watch } from 'vue';
 import StrokeLookupModal from './StrokeLookupModal.vue';
 import EnglishLookupModal from './EnglishLookupModal.vue';
 import { useAsyncScope } from '../composables/useAsyncScope';
+import { provideLookupCollection } from '../composables/useLookupCollection';
 
 const props = defineProps({ modelValue: Boolean, childId: { type: String, required: true } });
 const emit = defineEmits(['update:modelValue']);
+provideLookupCollection(() => [props.modelValue, props.childId]);
 const language = ref('zh'), query = ref('');
 watch(() => props.modelValue, open => {
   if (open) { language.value = 'zh'; query.value = ''; }

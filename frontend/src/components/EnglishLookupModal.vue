@@ -33,6 +33,7 @@
       <p v-if="queryError" role="alert" class="text-sm text-amber-700 dark:text-amber-300">{{ queryError }}</p>
       <LookupHistory :entries="recentQueries" :language="unified ? undefined : 'en'" :notice="historyNotice" :disabled="busy || composing"
         @pick="pickHistory" @clear="clearHistory(unified ? undefined : 'en')" />
+      <LookupCollectionSummary :entries="collectedEntries" :disabled="busy" />
 
       <DictionaryIndexNotice v-if="lookingUp" />
 
@@ -261,6 +262,8 @@ import WordEntryLearningPanel from './WordEntryLearningPanel.vue';
 import WordBookSelect from './WordBookSelect.vue';
 import LookupHistory from './LookupHistory.vue';
 import { useLookupHistory } from '../composables/useLookupHistory.js';
+import LookupCollectionSummary from './LookupCollectionSummary.vue';
+import { useLookupCollection } from '../composables/useLookupCollection';
 import EnglishPronunciations from './EnglishPronunciations.vue';
 import DictionaryIndexNotice from './DictionaryIndexNotice.vue';
 import DictionaryArticleDrawer from './DictionaryArticleDrawer.vue';
@@ -291,6 +294,7 @@ const props = defineProps({
 
 const emit = defineEmits(['update:modelValue', 'added', 'switch-query']);
 const store = useEnglishWordStore();
+const { entries: collectedEntries, collect } = useLookupCollection(() => [props.modelValue, props.childId, store.scopeGeneration]);
 const router = useRouter();
 const isParent = ref(currentRole() === 'parent');
 
@@ -586,6 +590,7 @@ async function saveWord() {
       entryReady.value = false;
       entryRefresh.value++;
       saveNotice.value = `成功将「${created.word}」加入单词本！`;
+      collect('en', created);
       emit('added', created);
     }
   } catch (err) {

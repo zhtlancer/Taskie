@@ -244,9 +244,11 @@ async function main() {
             await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
             assert.equal(await otherModal.getByRole('textbox').isDisabled(), true, 'old finally cannot release the newer submission');
             assert.equal(await otherModal.getByText('🌟 成功将「云」加入生字生词本！', { exact: true }).count(), 0);
+            assert.equal(await otherModal.getByRole('region', { name: '本次收录', exact: true }).count(), 0, 'old child response cannot enter the new collection');
             assert.equal(await page.getByText('共 1 项').count(), 1);
             newerAdd.release(); await newerAdd.done;
             await otherModal.getByText('🌟 成功将「日」加入生字生词本！', { exact: true }).waitFor();
+            await otherModal.getByRole('region', { name: '本次收录', exact: true }).getByText('本次收录（1）', { exact: true }).waitFor();
             await page.getByText('共 2 项').waitFor();
             assert.equal((await api('GET', `/characters?child_id=${other.id}`)).some(row => row.char === '云'), false);
             await pageKeyboardClose(page, otherModal);

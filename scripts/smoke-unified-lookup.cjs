@@ -46,6 +46,8 @@ async function main() {
         await input.waitFor(); await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '汉字或英文');
         assert.equal(await input.inputValue(), '', 'homepage lookup starts empty');
         const history = dialog.getByRole('region', { name: '最近查询', exact: true });
+        const collection = dialog.getByRole('region', { name: '本次收录', exact: true });
+        assert.equal(await collection.count(), 0);
         await history.getByText('暂无查询记录', { exact: true }).waitFor();
         async function checkContinue(text) {
           await dialog.getByRole('button', { name: '继续查下一个', exact: true }).tap();
@@ -68,6 +70,8 @@ async function main() {
         await input.fill('春天'); await input.dispatchEvent('compositionend', { data: '春天' });
         await dialog.getByRole('button', { name: /加入生字生词本/ }).tap();
         await dialog.getByText(/成功将「春天」加入/).waitFor();
+        await collection.getByText('本次收录（1）', { exact: true }).waitFor();
+        await collection.getByRole('listitem').filter({ hasText: /^春天$/ }).waitFor();
         await history.getByRole('button', { name: '重新查询 春天', exact: true }).waitFor();
         await checkContinue('春天');
         assert.deepEqual((await api('GET', `/characters?child_id=${child.id}`)).map(item => item.char), ['春天']);
@@ -75,6 +79,7 @@ async function main() {
         // Submitting English replaces the content, carries the complete input and queries automatically.
         await input.fill('record'); await input.press('Enter');
         await dialog.getByText('录入英语单词本', { exact: true }).waitFor();
+        await collection.getByText('本次收录（1）', { exact: true }).waitFor();
         input = dialog.getByLabel('汉字或英文', { exact: true });
         await dialog.locator('span').filter({ hasText: /^英 \/ˈrekɔːd\/$/ }).waitFor();
         assert.equal(await input.inputValue(), 'record');
@@ -96,6 +101,8 @@ async function main() {
         assert.equal(await history.getByRole('button', { name: '重新查询 春天', exact: true }).isDisabled(), true);
         release(); await bounded(doneSave);
         await dialog.getByText('成功将「record」加入单词本！', { exact: true }).waitFor();
+        await collection.getByText('本次收录（2）', { exact: false }).waitFor();
+        await collection.getByText('汉字词 1 · 英语 1', { exact: true }).waitFor();
         await dialog.getByText('✅ 已在单词本中', { exact: true }).waitFor();
         assert.equal(await dialog.isVisible(), true, 'English collection keeps the lookup open like Chinese collection');
         assert.equal(await input.inputValue(), 'record');
@@ -114,6 +121,7 @@ async function main() {
         input = dialog.getByLabel('汉字或英文', { exact: true });
         assert.equal(await input.inputValue(), 'record');
         const saved = (await api('GET', `/english-words?child_id=${child.id}`));
+        assert.equal(await collection.getByRole('listitem').count(), 2, 'querying existing entries does not increase the collection');
         assert.equal(saved.length, 1); assert.equal(saved[0].word, 'record'); assert.equal(saved[0].definition_zh, '课堂记录');
         assert.equal(await page.evaluate(() => document.body.style.overflow), 'hidden');
         // Continue collecting a second word without reopening the dialog, then switch back
@@ -123,6 +131,8 @@ async function main() {
         await dialog.getByPlaceholder('例如：n. 苹果').fill('书本');
         await dialog.getByRole('button', { name: '加入单词本', exact: true }).tap();
         await dialog.getByText('成功将「book」加入单词本！', { exact: true }).waitFor();
+        await collection.getByText('book', { exact: true }).waitFor();
+        assert.equal(await collection.getByRole('listitem').count(), 3);
         await dialog.getByText('✅ 已在单词本中', { exact: true }).waitFor();
         assert.equal(await dialog.getByText('成功将「record」加入单词本！', { exact: true }).count(), 0);
         assert.equal((await api('GET', `/english-words?child_id=${child.id}`)).length, 2);
@@ -156,6 +166,8 @@ async function main() {
           route.fulfill({ status: 503, json: { error: '学习状态暂不可用' } }), { times: 1 });
         releaseSave();
         await dialog.getByText('成功将「LATEWORD」加入单词本！', { exact: true }).waitFor();
+        await collection.getByText('LATEWORD', { exact: true }).waitFor();
+        assert.equal(await collection.getByRole('listitem').count(), 4, 'failed learning refresh does not lose a confirmed collection');
         await dialog.getByRole('alert').filter({ hasText: '学习状态暂不可用' }).waitFor();
         assert.equal(await dialog.getByRole('button', { name: '加入单词本', exact: true }).count(), 0);
         assert.equal(await dialog.getByRole('button', { name: '关闭', exact: true }).count(), 2);
@@ -169,12 +181,14 @@ async function main() {
         await opener.tap(); input = dialog.getByLabel('汉字或英文', { exact: true });
         await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '汉字或英文');
         assert.equal(await input.inputValue(), '');
+        assert.equal(await collection.count(), 0, 'close/reopen resets only the session summary');
         await page.route('**/api/dictionary/lookup?word=record', route => route.fulfill({ status: 503, json: { error: '词典暂时不可用' } }), { times: 1 });
         await input.fill('record'); await dialog.getByRole('button', { name: '查询', exact: true }).tap();
         await dialog.getByRole('button', { name: '重试查询', exact: true }).waitFor();
         await dialog.getByRole('button', { name: '重试查询', exact: true }).tap();
         await dialog.locator('span').filter({ hasText: /^英 \/ˈrekɔːd\/$/ }).waitFor();
         await dialog.getByText('✅ 已在单词本中', { exact: true }).waitFor();
+        assert.equal(await collection.count(), 0, 'existing words are not newly collected');
         await dialog.locator('[data-english-pronunciations]').getByRole('button', { name: '🔊 英音', exact: true }).first().tap();
         await page.waitForFunction(() => window.__lookupPlayed.length === 1);
         await dialog.getByRole('button', { name: /查看完整原词典/ }).tap();
@@ -203,6 +217,7 @@ async function main() {
         await dialog.waitFor({ state: 'detached' });
         await opener.tap(); await dialog.getByLabel('汉字或英文', { exact: true }).waitFor();
         assert.equal(await dialog.getByLabel('汉字或英文', { exact: true }).inputValue(), '');
+        assert.equal(await collection.count(), 0, 'restoring data resets the summary');
         // Queries persist across page reloads and remain distinct by case.
         await page.keyboard.press('Escape'); await dialog.waitFor({ state: 'detached' });
         await page.reload({ waitUntil: 'domcontentloaded' }); await opener.tap();
@@ -276,6 +291,48 @@ async function main() {
         await dialog.getByRole('button', { name: '加入单词本', exact: true }).tap();
         await dialog.getByText('成功将「manualcollected」加入单词本！', { exact: true }).waitFor();
         await history.getByRole('button', { name: '重新查询 manualcollected', exact: true }).waitFor();
+        await collection.getByText('manualcollected', { exact: true }).waitFor();
+        assert.equal(await collection.getByText('manualsource', { exact: true }).count(), 0, 'summary uses the saved spelling');
+        await history.getByRole('button', { name: '清空查询记录', exact: true }).tap();
+        await collection.getByText('本次收录（1）', { exact: true }).waitFor();
+        // Real successful writes cover case preservation, long spelling wrap and folding.
+        for (const word of ['May', 'may', 'summaryone', 'summarytwo', 'summarythree', 'w'.repeat(80)]) {
+          await input.fill(word); await dialog.getByRole('button', { name: '查询', exact: true }).tap();
+          await dialog.getByLabel('英文词条 *', { exact: true }).waitFor();
+          if (word === 'may') await dialog.getByRole('checkbox', { name: '确认将“may”作为独立词条保留', exact: true }).check();
+          if (word === 'summaryone') {
+            await page.route('**/api/english-words', route => route.fulfill({ status: 503, json: { error: '收录暂不可用' } }), { times: 1 });
+            await dialog.getByRole('button', { name: '加入单词本', exact: true }).tap();
+            await dialog.getByText('收录暂不可用', { exact: true }).waitFor();
+            await collection.getByText('本次收录（3）', { exact: true }).waitFor();
+          }
+          await dialog.getByRole('button', { name: '加入单词本', exact: true }).tap();
+          await dialog.getByText(`成功将「${word}」加入单词本！`, { exact: true }).waitFor();
+        }
+        await collection.getByText('本次收录（7）', { exact: true }).waitFor();
+        assert.equal(await collection.getByRole('listitem').count(), 6);
+        await collection.getByText('May', { exact: true }).waitFor();
+        await collection.getByText('may', { exact: true }).waitFor();
+        await collection.getByRole('button', { name: '展开其余 1 个收录词条', exact: true }).tap();
+        assert.equal(await collection.getByRole('listitem').count(), 7);
+        await collection.getByText('w'.repeat(80), { exact: true }).waitFor();
+        assert.equal(await collection.evaluate(el => el.scrollWidth <= el.clientWidth), true);
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+        await collection.getByRole('button', { name: '收起本次收录', exact: true }).tap();
+        assert.equal(await collection.getByRole('listitem').count(), 6);
+        // Another device can collect after the lookup's empty-state read. A 409
+        // must refresh the entry state without counting that other device's write.
+        await input.fill('霜'); await dialog.getByRole('button', { name: '查询', exact: true }).tap();
+        const addChinese = dialog.getByRole('button', { name: /加入生字生词本/ });
+        await addChinese.waitFor({ state: 'visible' });
+        await page.waitForFunction(() => Array.from(document.querySelectorAll('[role="dialog"] button')).some(el => el.textContent.includes('加入生字生词本') && !el.disabled));
+        await api('POST', '/characters', { child_id: child.id, char: '霜' });
+        await addChinese.tap();
+        await dialog.getByText('该字词已在生字生词本中，请勿重复添加', { exact: true }).waitFor();
+        await collection.getByText('本次收录（7）', { exact: false }).waitFor();
+        assert.equal(await collection.getByText('霜', { exact: true }).count(), 0);
+        await page.keyboard.press('Escape'); await dialog.waitFor({ state: 'detached' });
+        await opener.tap(); assert.equal(await collection.count(), 0);
         console.log(`PASS unified lookup ${browser.browserType().name()} ${role} ${width}/${theme}: IME, mixed-input rejection, Chinese/English collection, retry, duplicates, playback/article, save lock, stale read, restore and focus`);
       } finally { release(); await context.close(); }
     }

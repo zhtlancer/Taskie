@@ -291,6 +291,9 @@ async function main() {
         assert.equal(await modal.getByLabel('收录到词本', { exact: true }).count(), 0);
         await modal.getByRole('button', { name: '加入单词本' }).click();
         await modal.getByText('✅ 已在单词本中', { exact: true }).waitFor();
+        const collection = modal.getByRole('region', { name: '本次收录', exact: true });
+        await collection.getByText('本次收录（1）', { exact: true }).waitFor();
+        await collection.getByText('apple', { exact: true }).waitFor();
         await modal.getByRole('button', { name: '关闭', exact: true }).last().click();
         await page.locator('[data-english-word-card="apple"]').waitFor();
 
