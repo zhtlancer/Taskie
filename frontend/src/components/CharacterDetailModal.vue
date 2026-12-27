@@ -107,6 +107,14 @@
             </button>
           </div>
           <p v-if="categoryMessage" role="alert" class="mt-2 text-xs font-bold text-rose-600 dark:text-rose-300">{{ categoryMessage }}</p>
+          <div v-if="character.categories?.includes('explain')" class="mt-3 rounded-xl bg-indigo-50 dark:bg-indigo-950/40 p-3 text-sm space-y-2">
+            <p class="font-bold">口头解释 · {{ character.explain_mastered ? '已掌握' : '待掌握' }}</p>
+            <p>请用自己的话说说「{{ character.char }}」的意思，由家长判断。</p>
+            <button v-if="role === 'parent'" type="button" class="ui-button-secondary" :disabled="busy"
+              @click="saveRequirement(() => characterStore.assessExplanation(character))">
+              {{ character.explain_mastered ? '解释改为待掌握' : '确认已掌握解释' }}
+            </button>
+          </div>
         </div>
 
         <WordEntryBooks class="w-full mt-3" :entry="character" language="zh" :disabled="props.busy || savingCategories" @busy="bookBusy = $event" @updated="$emit('updated', $event); characterStore.fetchCharacters(character.child_id).catch(() => {})" />
@@ -218,12 +226,18 @@ async function onToggleCategory(key) {
     categoryMessage.value = `去掉「${categoryInfo(key).label}」需要家长操作`;
     return;
   }
+  return saveRequirement(() => characterStore.setCategories(props.character.id, categories));
+}
+
+async function saveRequirement(save) {
+  if (busy.value) return;
+  categoryMessage.value = '';
   const request = ++categorySerial, targetId = props.character.id, token = getToken(), generation = characterStore.scopeGeneration;
   const matches = () => alive && request === categorySerial && props.character.id === targetId &&
     token === getToken() && generation === characterStore.scopeGeneration;
   savingCategories.value = true;
   try {
-    const updated = await characterStore.setCategories(targetId, categories);
+    const updated = await save();
     if (matches()) emit('updated', updated);
   } catch (err) {
     if (matches()) categoryMessage.value = typeof err === 'string' ? err : err.message || '保存分类失败';

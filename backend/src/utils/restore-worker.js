@@ -70,6 +70,7 @@ function prepare({ archive, saved, staging, maxSize, currentSchemaVersion }) {
       throw fail('备份缺少长期任务数据，无法恢复');
     }
     if (schemaVersion >= 9 && !hasColumn('characters', 'categories')) throw fail('备份缺少生字生词分类，无法恢复');
+    if (schemaVersion >= 53 && !hasColumn('characters', 'explain_mastered')) throw fail('备份缺少口头解释验收数据，无法恢复');
     if (schemaVersion >= 10 && !(tables.includes('task_skip_requests') &&
       ['skipped_at', 'skip_reason'].every(name => hasColumn('daily_tasks', name)))) {
       throw fail('备份缺少跳过申请数据，无法恢复');

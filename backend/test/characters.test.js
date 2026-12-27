@@ -367,3 +367,68 @@ describe('Characters API (/api/characters)', () => {
     assert.equal((await ctx.app.inject({ method: 'PUT', url: '/api/characters/missing/categories', payload: { categories: [] } })).statusCode, 404);
   });
 });
+
+test('oral explanation is parent-assessed, separate from global mastery and reset when the requirement is removed', async t => {
+  const c = createTestApp();
+  await c.app.ready();
+  t.after(async () => { await c.app.close(); cleanupTestApp(c); c.db.close(); });
+  const { childrenService, charactersService: chars } = c.app.services;
+  const child = childrenService.createChild({name:'口头解释'});
+  const other = childrenService.createChild({name:'其他'});
+  const entry = chars.createCharacter({child_id:child.id,char:'斟酌',categories:['explain'],explain_mastered:true});
+  const url = '/api/characters/' + entry.id + '/explanation';
+  const assess = (mastered, child_id=child.id) => c.app.inject({method:'PUT',url,payload:{child_id,mastered}});
+  assert.equal(entry.explain_mastered,false);
+  const token = c.app.jwt.sign({role:'child',child_id:child.id,epoch:c.app.sessionEpoch()});
+  const denied = await c.rawInject({method:'PUT',url,headers:{authorization:'Bearer ' + token},payload:{child_id:child.id,mastered:true}});
+  assert.equal(denied.statusCode,403);
+  assert.equal((await assess(true,other.id)).statusCode,404);
+  assert.equal((await assess('yes')).statusCode,400);
+  assert.equal((await assess(true)).json().explain_mastered,true);
+  assert.equal(chars.getCharacter(entry.id).is_mastered,false);
+  chars.setCategories(entry.id,['write','explain'],{role:'child'});
+  chars.markMastered(entry.id,true);
+  assert.equal(chars.getCharacter(entry.id).explain_mastered,true);
+  assert.equal((await assess(false)).json().is_mastered,true);
+  assert.equal((await assess(true)).json().explain_mastered,true);
+  chars.setCategories(entry.id,['write'],{role:'parent'});
+  assert.equal((await assess(true)).statusCode,409);
+  assert.equal(chars.setCategories(entry.id,['explain','write'],{role:'child'}).explain_mastered,false);
+  assert.equal(c.db.prepare('SELECT COUNT(*) n FROM word_study_states WHERE character_id=?').get(entry.id).n,0);
+  const imported = await c.app.inject({method:'POST',url:'/api/characters/batch',payload:{child_id:child.id,
+    request_id:'explain-import-1',require_explanation:true,items:[{char:'鼎'},{char:'斟酌'}]}});
+  assert.equal(imported.statusCode,200,imported.body);
+  assert.equal(chars.listCharacters({child_id:child.id,category:'explain'}).length,2);
+});
+
+test('v53 restores oral assessments, upgrades v52 and rejects corrupt data before replacing live records', async t => {
+  const fs = require('node:fs'), Database = require('better-sqlite3');
+  const { gzipSync, gunzipSync } = require('node:zlib');
+  const c = createTestApp();
+  await c.app.ready();
+  t.after(async () => { await c.app.close(); cleanupTestApp(c); c.db.close(); });
+  const { childrenService, charactersService: chars } = c.app.services;
+  const child = childrenService.createChild({name:'解释备份'});
+  const entry = chars.createCharacter({child_id:child.id,char:'鼎',categories:['explain']});
+  const assess = mastered => chars.assessExplanation(entry.id,{child_id:child.id,mastered},{role:'parent'});
+  assess(true);
+  const backup = c.app.backupService;
+  const archive = fs.readFileSync(backup.getPath((await backup.create()).name));
+  const mutate = sql => {
+    const data = JSON.parse(gunzipSync(archive));
+    const db = new Database(Buffer.from(data.database,'base64'));
+    try {
+      db.exec(sql);
+      return gzipSync(Buffer.from(JSON.stringify({...data,database:db.serialize().toString('base64')})));
+    } finally { db.close(); }
+  };
+  assess(false);
+  await backup.restore(archive);
+  assert.equal(chars.getCharacter(entry.id).explain_mastered,true);
+  await assert.rejects(backup.restore(mutate('ALTER TABLE characters DROP COLUMN explain_mastered')), /口头解释/);
+  await assert.rejects(backup.restore(mutate("UPDATE characters SET categories='[]'")), /损坏|口头解释/);
+  assert.equal(chars.getCharacter(entry.id).explain_mastered,true);
+  await backup.restore(mutate("ALTER TABLE characters DROP COLUMN explain_mastered; UPDATE characters SET categories='[]'; PRAGMA user_version=52"));
+  assert.equal(chars.getCharacter(entry.id).explain_mastered,false);
+  assert.deepEqual(chars.getCharacter(entry.id).categories,[]);
+});

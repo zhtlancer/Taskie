@@ -258,7 +258,7 @@ class WordTestsService {
     const { test, item } = this.item(testId, itemId, actor);
     return { id: item.id, child_id: test.child_id, item: publicItem(item), test: this.describeTest(test) };
   }
-  answer(testId, itemId, data, actor) {
+  answer(testId, itemId, data, actor, options) {
     const { test } = this.item(testId, itemId, actor);
     requireId(data.request_id);
     const dictation = test.mode === 'parent_dictation';
@@ -316,7 +316,7 @@ class WordTestsService {
               completed ? now : null,
               testId,
             );
-          this.practice?.answered(testId, itemId, actor);
+          this.practice?.answered(testId, itemId, actor, options);
           return this.answerReply(testId, itemId, actor);
         },
         (id) => {

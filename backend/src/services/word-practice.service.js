@@ -401,7 +401,74 @@ class WordPracticeService {
       return this.tests.get(test.id,actor);
     }))();
   }
-  answered(testId, itemId, actor) {
+  singlePreview(childId, queueId, actor) {
+    this.tests.child(childId, actor);
+    const row = this.db.prepare('SELECT * FROM word_practice_queue WHERE id=? AND child_id=?').get(queueId, childId);
+    if (!row) throw fail(404, '该加练项已移除，请重新读取清单');
+    const date = getTodayDate(), { language, skill } = row;
+    const entryId = row.character_id || row.english_word_id;
+    let item, mode = 'self', audio_accent = 'uk', status = 'pending';
+    if (row.test_id) {
+      const test = this.tests.get(row.test_id, actor);
+      const saved = test.items.find(i => i.source_id === entryId);
+      if (!saved || !test.practice || test.child_id !== childId || test.language !== language || test.skill !== skill ||
+          test.status === 'ended' || (test.status === 'completed' && test.practice.earned_date !== date))
+        throw fail(409, '原组已结束或不在今日清单，请重新读取');
+      status = saved.result ? 'completed' : 'in_progress';
+      mode = test.mode;
+      audio_accent = test.audio_accent;
+      // Never expose the original answer in a fresh attempt, or replace a frozen question.
+      const { id, source_id, character_id, english_word_id, text, pinyin, phonetic, meaning_zh, meaning_en,
+        strict_case, audio_refs, source_books } = saved;
+      item = { id, source_id, character_id, english_word_id, text, pinyin, phonetic, meaning_zh, meaning_en,
+        strict_case, audio_refs, source_books };
+    } else {
+      const entry = this.entries.entry(entryId, language);
+      if (!entry || entry.child_id !== childId) throw fail(404, '词条已失效，请重新读取');
+      const books = entry.books.map(({ id, name }) => ({ id, name }));
+      if (books.length > 200) throw fail(400, '本词条关联词本超过 200 本上限，请整理后重试');
+      item = { ...wordTestSnapshot(entry, language, entry.pinyin, books), id: queueId };
+    }
+    const question = { date, language, skill, mode, audio_accent, status, item: { ...item, position: 0 } };
+    const revision = createHash('sha256').update(JSON.stringify({ row, question })).digest('hex');
+    return { ...question, revision };
+  }
+  answerSingle(childId, queueId, data, actor) {
+    this.tests.child(childId, actor);
+    const { request_id, expected_revision, mode, audio_accent, result, grade, typed_answer } = data;
+    if (typeof request_id !== 'string' || typeof expected_revision !== 'string' || !/^[a-f0-9]{64}$/.test(expected_revision))
+      throw fail(400, '请重新打开单项加练');
+    const body = { request_id, queue_id: queueId, expected_revision, mode, audio_accent, result, grade, typed_answer };
+    return this.db.transaction(() => formSubmission(this.db, { body, user: actor }, 'word-practice-single', childId, () => {
+      const question = this.singlePreview(childId, queueId, actor);
+      if (question.revision !== expected_revision) throw fail(409, '题目或练习状态已变化，请重新打开单项加练');
+      const { skill, language, item, status } = question;
+      const grouped = status === 'in_progress';
+      if (!['self', 'parent_dictation'].includes(mode) || !['uk', 'us'].includes(audio_accent) ||
+          (mode === 'parent_dictation' && (language !== 'en' || skill !== 'write')) ||
+          (grouped && (mode !== question.mode || audio_accent !== question.audio_accent)))
+        throw fail(400, '练习方式或发音无效，请重新打开');
+      let testId, itemId;
+      if (grouped) {
+        testId = this.db.prepare('SELECT test_id FROM word_practice_queue WHERE id=?').get(queueId).test_id;
+        itemId = item.id;
+      } else {
+        // Create and finish atomically: opening or cancelling never reserves a group.
+        const test = this.tests.insert({ child_id: childId, language, skill, mode, audio_accent, books: item.source_books,
+          scope_filter: 'all', order_mode: 'ordered', title: `单项加练 · ${item.text} · ${skill === 'recognize' ? '认读' : language === 'en' ? '默写' : '书写'}`,
+          created_by: actor.role }, [item]);
+        testId = test.id;
+        itemId = this.db.prepare('SELECT id FROM word_test_items WHERE test_id=?').get(testId).id;
+        this.db.prepare('INSERT INTO word_practice_sessions(test_id) VALUES (?)').run(testId);
+        if (status === 'pending') this.db.prepare('UPDATE word_practice_queue SET test_id=? WHERE id=?').run(testId, queueId);
+      }
+      return this.tests.answer(testId, itemId, { request_id: generateId(), result, grade, typed_answer }, actor, { standalone: !grouped });
+    }, id => {
+      const item = this.db.prepare('SELECT test_id FROM word_test_items WHERE id=?').get(id);
+      return item ? this.tests.answerReply(item.test_id, id, actor) : null;
+    }))();
+  }
+  answered(testId, itemId, actor, { standalone = false } = {}) {
     const session = this.db.prepare('SELECT * FROM word_practice_sessions WHERE test_id = ?').get(testId);
     if (!session) return;
     const { test, item } = this.tests.item(testId, itemId, actor), today = getTodayDate();
@@ -416,7 +483,7 @@ class WordPracticeService {
       const returnedRetake=this.db.prepare(`SELECT 1 FROM word_practice_returns r JOIN word_practice_queue q ON q.id=r.queue_id
         JOIN word_tests source ON source.id=r.source_test_id WHERE q.test_id=? AND COALESCE(q.character_id,q.english_word_id)=?
         AND source.parent_test_id IS NOT NULL`).get(testId,item.source_id);
-      if (day && !test.parent_test_id && !returnedRetake && state?.last_review_date !== today && !reserved &&
+      if (!standalone && day && !test.parent_test_id && !returnedRetake && state?.last_review_date !== today && !reserved &&
           this.study.pool(day, today, day.created_at).scope_items.some(row => row.id === entry.id)) {
         this.db.prepare('UPDATE word_practice_sessions SET eligible_date=? WHERE test_id=?').run(today, testId);
       }

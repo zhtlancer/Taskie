@@ -45,6 +45,30 @@ async function main() {
         await page.getByRole('tab',{name:'语文字词',exact:true}).click();
         const recognize=queue.locator('[data-practice-skill="recognize"]'),writing=queue.locator('[data-practice-skill="write"]');
         await recognize.getByText('云 · 待练',{exact:true}).waitFor();
+        const single=page.getByRole('dialog',{name:'单项加练',exact:true});
+        const practiceOne=(scope,text,skill,again=false)=>scope.getByRole('button',{name:`${again?'再练一次':'单独加练'} · ${text} · ${skill}`,exact:true});
+        await practiceOne(recognize,'学校','认读').click();
+        await single.getByRole('button',{name:'揭晓拼音'}).click();
+        await page.keyboard.press('Escape');
+        await single.waitFor({state:'detached'});
+        assert.equal(c.app.services.wordPracticeService.overview(child.id,'zh',{role:'parent'}).sessions.length,0);
+        await practiceOne(recognize,'学校','认读').click();
+        await single.getByRole('button',{name:'揭晓拼音'}).click();
+        if(width===320) await page.route('**/api/children/*/word-practice/items/*/answer',async route=>{
+          const response=await route.fetch();assert.equal(response.status(),200);await route.abort('failed');
+        },{times:1});
+        await single.getByRole('button',{name:'还不熟',exact:true}).click();
+        if(width===320) {
+          await single.getByRole('button',{name:'按原内容重试',disabled:false}).click();
+        }
+        await single.getByText('本题需复习',{exact:true}).waitFor();
+        await single.getByRole('button',{name:'再练一次'}).click();
+        await single.getByRole('button',{name:'揭晓拼音'}).click();
+        await single.getByRole('button',{name:'记住了',exact:true}).click();
+        await single.getByText('本题正确',{exact:true}).waitFor();
+        await single.getByRole('button',{name:'返回加练清单'}).click();
+        await recognize.getByText('今日 2 次 · 最新独立完成',{exact:true}).waitFor();
+        await writing.getByText('学校 · 待练',{exact:true}).waitFor();
         await recognize.getByRole('button',{name:'移除云的认读加练',exact:true}).click();
         await recognize.getByText('云 · 待练',{exact:true}).waitFor({state:'detached'});
         await writing.getByRole('button',{name:'增加学校的加练技能',exact:true}).click();
@@ -93,6 +117,17 @@ async function main() {
         assert.equal(c.db.prepare('SELECT last_review_date FROM word_study_states WHERE english_word_id=?').get(word.id).last_review_date,c.app.services.wordPracticeService.overview(child.id,'en',{role:'parent'}).date);
         await page.getByRole('link',{name:'返回今日加练清单 →',exact:true}).click();
         await queue.getByRole('heading',{name:'今日加练 · 英语单词',exact:true}).waitFor();
+        await practiceOne(enWrite,'May','默写',true).click();
+        if(role==='parent') await single.getByRole('button',{name:/需提示/}).click();
+        else {
+          await single.locator('[data-spelling-input]').focus();await page.keyboard.type('may');
+          await single.getByRole('button',{name:'确认拼写',exact:true}).click();
+        }
+        await single.getByText('本次结果已记录。',{exact:true}).waitFor();
+        await single.getByText(/需复习/).first().waitFor();
+        assert.ok(await single.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+        await single.getByRole('button',{name:'返回加练清单'}).click();
+        await enWrite.getByText(/今日 2 次 · 最新/).waitFor();
         if(width===320)await page.evaluate(()=>document.documentElement.style.fontSize='24px');
         await queue.screenshot({path:`/tmp/taskie-practice-${role}-${width}.png`});
         const fit=await queue.evaluate(el=>({width:el.clientWidth,scroll:el.scrollWidth,buttons:[...el.querySelectorAll('button')].map(button=>button.getBoundingClientRect().height)}));

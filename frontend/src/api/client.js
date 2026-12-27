@@ -204,6 +204,8 @@ export const api = {
   getWordTest: (id, signal, options) => get(`/word-tests/${id}`, undefined, signal, options),
   createWordTest: (data, options) => idempotentPost('/word-tests', data, options),
   getWordPractice: (childId, language, signal, options) => get(`/children/${childId}/word-practice`, { language }, signal, options),
+  getSinglePractice: (childId, id, signal) => get(`/children/${childId}/word-practice/items/${id}/question`, undefined, signal, { silentError:true, preserveError:true }),
+  answerSinglePractice: (childId, id, data, generation) => post(`/children/${childId}/word-practice/items/${id}/answer`, data, formOptions(generation)),
   getWordPracticeSummary: (childId, signal, options) => get(`/children/${childId}/word-practice-summary`, undefined, signal, options),
   getWordPracticeHistory: (childId, params, signal, options) => get(`/children/${childId}/word-practice-history`, params, signal, options),
   getTimerAttention: (childId, signal) => get(`/children/${childId}/timer-attention`, undefined, signal, {silentError:true,preserveError:true}),
@@ -275,6 +277,7 @@ export const api = {
   markCharacterMastered: (id, mastered = null, options) => put(`/characters/${id}/master`, { is_mastered: mastered }, options),
   deleteCharacter: (id, options) => remove(`/characters/${id}`, options),
   setCharacterCategories: (id, categories, options) => put(`/characters/${id}/categories`, { categories }, options),
+  assessExplanation: (id, child_id, mastered) => put(`/characters/${id}/explanation`, { child_id, mastered }, formOptions(getDataGeneration())),
   async loadPhoto(url) {
     if (!url.startsWith('/uploads/')) return url;
     const response = await client.get(url.replace('/uploads/', '../uploads/'), { responseType: 'blob' });

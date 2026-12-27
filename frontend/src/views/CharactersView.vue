@@ -155,6 +155,13 @@
             <span class="text-xs opacity-75">{{ isLoaded ? characterStore.categoryCount(category.key) : '—' }}</span>
           </button>
         </div>
+        <label v-if="currentCategory === 'explain'" class="block mt-2 text-sm font-bold">口头解释
+          <select v-model="explainFilter" class="ui-input mt-1 w-full">
+            <option value="all">全部要求会解释的字词</option>
+            <option value="pending">解释待掌握</option>
+            <option value="mastered">解释已掌握</option>
+          </select>
+        </label>
       </details>
 
       <!-- Action Error Banner (Card-level toggle-master failure recovery) -->
@@ -229,6 +236,7 @@
             <span class="min-w-0 flex-1">
               <span class="block text-2xl font-reading text-slate-800 dark:text-slate-100 break-words [overflow-wrap:anywhere]">{{ item.char }}</span>
               <WordBookTags :books="item.books" />
+              <span v-if="item.categories.includes('explain')" class="block text-xs text-indigo-700 dark:text-indigo-300">会解释 · {{ item.explain_mastered ? '已掌握' : '待掌握' }}</span>
               <span v-if="globalShowPinyin" class="block text-xs text-brand-600 dark:text-brand-300 break-words [overflow-wrap:anywhere]">
                 {{ item.pinyin || getCharPinyin(item.char) || '—' }}
               </span>
@@ -362,6 +370,7 @@ const isBatchModalOpen = ref(false);
 watch(activeBook, () => { isBatchModalOpen.value = false; });
 const wordSearch = ref('');
 const currentCategory = ref(null);
+const explainFilter = ref('all');
 const globalShowPinyin = ref(false);
 const compact = ref(true);
 const selectedCharacter = ref(null);
@@ -399,6 +408,8 @@ const filteredCharacters = computed(() => {
   if (currentFilter.value === 'mastered') list = list.filter((c) => Boolean(c.is_mastered));
   if (currentFilter.value === 'learning') list = list.filter((c) => !c.is_mastered);
   if (currentCategory.value) list = list.filter((c) => c.categories?.includes(currentCategory.value));
+  if (currentCategory.value === 'explain' && explainFilter.value !== 'all')
+    list = list.filter(c => c.explain_mastered === (explainFilter.value === 'mastered'));
   const query = wordSearch.value.trim().toLowerCase();
   if (query) list = list.filter(entry => [entry.char, entry.pinyin, ...(entry.books || []).flatMap(book => [book.name, book.source, book.unit])].some(value => value?.toLowerCase().includes(query)));
   return list;
@@ -460,6 +471,7 @@ onBeforeUnmount(() => {
 
 function selectCategory(key) {
   playClick();
+  explainFilter.value = 'all';
   currentCategory.value = currentCategory.value === key ? null : key;
 }
 

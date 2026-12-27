@@ -247,7 +247,15 @@ export const useCharacterStore = defineStore('character', {
     },
 
     // Throws the server's message, e.g. when a child tries to take a category away.
-    async setCategories(id, categories) {
+    setCategories(id, categories) {
+      return this.saveRequirements(id, () => api.setCharacterCategories(id, categories, SILENT_WRITE));
+    },
+
+    assessExplanation(entry) {
+      return this.saveRequirements(entry.id, () => api.assessExplanation(entry.id, entry.child_id, !entry.explain_mastered));
+    },
+
+    async saveRequirements(id, save) {
       if (!id || this.busyIds[id]) throw new Error('正在保存，请稍候');
       const targetItem = this.characters.find((c) => c.id === id);
       const startGen = this.scopeGeneration;
@@ -256,7 +264,7 @@ export const useCharacterStore = defineStore('character', {
 
       this.busyIds = { ...this.busyIds, [id]: true };
       try {
-        const updated = await api.setCharacterCategories(id, categories, SILENT_WRITE);
+        const updated = await save();
         if (this.scopeGeneration !== startGen || this.currentChildId !== startChildId || readToken() !== startToken) {
           return updated;
         }

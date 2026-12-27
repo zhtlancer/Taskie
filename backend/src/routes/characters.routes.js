@@ -51,6 +51,9 @@ async function charactersRoutes(fastify, options) {
     }
   });
 
+  fastify.put('/:id/explanation', generationWrite(fastify, request =>
+    charactersService.assessExplanation(request.params.id, request.body || {}, request.user)));
+
   fastify.put('/:id/categories', async (request, reply) => {
     try {
       const updated = charactersService.setCategories(request.params.id, request.body?.categories, { role: request.user?.role });

@@ -114,7 +114,7 @@ let globalDb = null;
 
 // The newest database version this code knows. A rollback must not run an older image on a data
 // directory that a newer one already upgraded: refuse to start instead of misreading it.
-const SCHEMA_VERSION = 52;
+const SCHEMA_VERSION = 53;
 
 function initDb(db) {
   const found = db.pragma('user_version', { simple: true });
@@ -869,6 +869,20 @@ function initDb(db) {
   if (db.pragma('user_version', { simple: true }) < 51) db.pragma('user_version = 51');
   // v52: persistent user-activity and reminder deadlines for running homework.
   if (db.pragma('user_version', { simple:true }) < 52) db.pragma('user_version = 52');
+  // Oral explanations are checked by a parent, independently of general mastery.
+  if (db.pragma('user_version', { simple:true }) < 53) {
+    db.transaction(() => {
+      if (!db.pragma('table_info(characters)').some(column => column.name === 'explain_mastered')) {
+        db.exec('ALTER TABLE characters ADD COLUMN explain_mastered INTEGER NOT NULL DEFAULT 0 CHECK (explain_mastered IN (0,1))');
+      }
+      db.pragma('user_version = 53');
+    })();
+  }
+  if (!db.pragma('table_info(characters)').some(column => column.name === 'explain_mastered' && column.notnull && column.type === 'INTEGER' && column.dflt_value === '0') ||
+      db.prepare(`SELECT 1 FROM characters WHERE explain_mastered NOT IN (0,1) OR
+        (explain_mastered=1 AND NOT EXISTS (SELECT 1 FROM json_each(characters.categories) WHERE value='explain')) LIMIT 1`).get()) {
+    throw new Error('生字生词口头解释验收数据无效');
+  }
   require('./timer-attention-constraints').validateTimerAttention(db);
   require('./word-practice-constraints').validateWordPractice(db);
   require('./homework-content').validateHomeworkContent(db);

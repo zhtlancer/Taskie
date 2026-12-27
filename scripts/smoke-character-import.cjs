@@ -39,6 +39,7 @@ async function main() {
       await dialog.getByLabel('单元/章节（选填）', { exact: true }).fill('第一单元');
       assert.equal(await dialog.getByLabel('词本名称', { exact: true }).inputValue(), '语文三上 · 第一单元');
       await dialog.getByLabel('字词列表', { exact: true }).fill('长\tchang2\n银行\n绿\tlv4\n水\twrong3');
+      await dialog.getByLabel(/给本次新增字词标记「会解释」/).check();
       await dialog.getByRole('button', { name: '解析预览', exact: true }).click();
       const long = dialog.locator('[data-character-import-row="长"]');
       await long.getByLabel('长的导入拼音', { exact: true }).fill('zhang3');
@@ -70,6 +71,8 @@ async function main() {
       const books = c.app.services.wordBooksService.list({ child_id: child.id, language: 'zh' }, { role: 'parent' }).items;
       assert.equal(books.length, 1); assert.equal(books[0].item_count, 3);
       assert.equal(c.app.services.charactersService.getCharacter(existing.id).pinyin, 'cháng');
+      assert.deepEqual(c.app.services.charactersService.getCharacter(existing.id).categories, ['write']);
+      assert.ok(JSON.parse(c.db.prepare('SELECT categories FROM characters WHERE child_id=? AND char=?').get(child.id, '银行').categories).includes('explain'));
       assert.equal(c.db.prepare('SELECT COUNT(*) n FROM word_import_receipts WHERE child_id = ?').get(child.id).n, 1);
       await dialog.getByRole('button', { name: '关闭', exact: true }).last().click();
       console.log(`PASS ${width}/${theme}: new book, automatic/numeric pinyin, retained corrections, invalid exclusion, lost response replay and save lock`);

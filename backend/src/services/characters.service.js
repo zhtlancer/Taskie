@@ -3,9 +3,9 @@ const { attachWordBooks, attachSelectedBook } = require('../utils/word-book');
 
 // Anyone may add a category to an
 // entry; only parents may take one away, so a correction mark stays until a parent clears it.
-const CATEGORIES = ['recognize', 'write', 'needs_write', 'fix_strokes', 'fix_pinyin', 'needs_recognize', 'error_prone'];
+const CATEGORIES = ['recognize', 'write', 'explain', 'needs_write', 'fix_strokes', 'fix_pinyin', 'needs_recognize', 'error_prone'];
 const MAX_WORD_LENGTH = 8;
-const COLUMNS = 'id, child_id, char, pinyin, strokes, radical, is_mastered, created_at, mastered_at, categories';
+const COLUMNS = 'id, child_id, char, pinyin, strokes, radical, is_mastered, created_at, mastered_at, categories, explain_mastered';
 
 function normalizeCategories(categories) {
   if (categories === undefined || categories === null) return [];
@@ -20,7 +20,7 @@ function toEntry(row) {
   try {
     categories = normalizeCategories(JSON.parse(row.categories || '[]'));
   } catch {}
-  return { ...row, is_mastered: Boolean(row.is_mastered), categories };
+  return { ...row, is_mastered: Boolean(row.is_mastered), explain_mastered: Boolean(row.explain_mastered), categories };
 }
 
 class CharactersService {
@@ -144,7 +144,18 @@ class CharactersService {
     if (role !== 'parent' && existing.categories.some(key => !next.includes(key))) {
       throw { status: 403, message: '只有家长可以去掉分类' };
     }
-    this.db.prepare('UPDATE characters SET categories = ? WHERE id = ?').run(JSON.stringify(next), id);
+    this.db.prepare('UPDATE characters SET categories = ?, explain_mastered = ? WHERE id = ?')
+      .run(JSON.stringify(next), Number(next.includes('explain') && existing.explain_mastered), id);
+    return this.getCharacter(id);
+  }
+
+  assessExplanation(id, { child_id, mastered }, actor) {
+    if (actor?.role !== 'parent') throw { status: 403, message: '只有家长可以确认字词解释' };
+    if (typeof mastered !== 'boolean') throw { status: 400, message: '请选择解释掌握状态' };
+    const existing = this.getCharacter(id);
+    if (!existing || existing.child_id !== child_id) throw { status: 404, message: '该孩子的字词不存在，请刷新后重试' };
+    if (!existing.categories.includes('explain')) throw { status: 409, message: '会解释要求已移除，请刷新后重试' };
+    this.db.prepare('UPDATE characters SET explain_mastered = ? WHERE id = ?').run(+mastered, id);
     return this.getCharacter(id);
   }
 

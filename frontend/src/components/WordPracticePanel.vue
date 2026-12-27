@@ -46,8 +46,16 @@
             <label v-if="editing && item.status === 'pending' && !item.test_id" class="flex min-h-11 items-center gap-2">
               <input v-model="selected" type="checkbox" :disabled="blocked" :value="item.id" :aria-label="`选择${item.text}的${skillName(skill)}待练项`" class="h-5 w-5" /><span class="sr-only">选择待练项</span>
             </label>
-            <span class="min-w-0">{{ item.text }} · {{ { pending:'待练', in_progress:'练习中', completed:'已确认' }[item.status] }}{{ item.result ? item.result === 'correct' ? ' · 写对 / 认对' : ' · 还需练习' : '' }}{{ item.current_text && item.current_text !== item.text ? `（原词条已改为「${item.current_text}」）` : '' }}</span>
+            <div class="min-w-0">
+              <span>{{ item.text }} · {{ { pending:'待练', in_progress:'练习中', completed:'已确认' }[item.status] }}{{ item.result ? item.result === 'correct' ? ' · 写对 / 认对' : ' · 还需练习' : '' }}{{ item.current_text && item.current_text !== item.text ? `（原词条已改为「${item.current_text}」）` : '' }}</span>
+              <p v-if="latest(item) && latest(item).test_id !== item.test_id" class="mt-1 text-xs text-brand-700 dark:text-brand-300">
+                今日 {{ latest(item).attempts }} 次 · 最新{{ {good:'独立完成',hinted:'需提示 / 犹豫',again:'还不熟'}[latest(item).latest_result] }}
+              </p>
+            </div>
             <div class="flex flex-wrap gap-2">
+              <button type="button" class="ui-button-primary" :disabled="blocked"
+                :aria-label="`${item.result ? '再练一次' : '单独加练'} · ${item.text} · ${skillName(skill)}`"
+                @click="actionNotice = ''; single = { item, generation:loadedGeneration }">{{ item.result ? '再练一次' : '单独加练' }}</button>
               <router-link :to="{ path:`/child/${childId}/characters`, query:{ lang:language, entry:item.character_id || item.english_word_id } }" class="ui-button-secondary" :aria-label="`查看${item.text}详情`">详情</router-link>
               <button type="button" :disabled="blocked" class="ui-button-secondary" :aria-label="`增加${item.text}的加练技能`" @click="addSkills(item)">增加技能</button>
               <button v-if="item.status === 'pending'" type="button" :disabled="blocked" class="ui-button-secondary" :aria-label="`移除${item.text}的${skillName(skill)}加练`" @click="removeItem(item)">移除</button>
@@ -68,6 +76,8 @@
       <p class="text-xs text-slate-500 dark:text-slate-400">已开始的题目保留快照和结果。调整待练技能可先移除该项，再在查询中选择技能加入；完成一组后，新收集的字词可另开一组。</p>
     </template>
     <WordLookupModal v-model="lookupOpen" :child-id="childId" />
+    <WordPracticeSingleModal v-if="single" :child-id="childId" :row="single.item" :generation="single.generation"
+      @close="single = null" @refresh="load" @busy="modalBusy = $event" />
     <WordPracticeHistoryModal v-if="historyOpen" :child-id="childId" :language="language" :date="data?.date || date" @close="historyOpen = false" @busy="modalBusy = $event" @practice="historyPractice" />
     <WordPracticeFormModal v-if="collectEntry" :key="collectEntry.id" :child-id="childId" :language="language" :entry="collectEntry" @close="closeForm" @busy="modalBusy = $event" @saved="formSaved" />
     <WordPracticeStartModal v-if="startSkill" :key="startSkill" :child-id="childId" :language="language" :skill="startSkill" :generation="loadedGeneration" @close="startSkill = ''" @busy="modalBusy = $event" @saved="started" @entry="openEntry" />
@@ -82,6 +92,7 @@ import { useAsyncScope } from '../composables/useAsyncScope';
 import WordLookupModal from './WordLookupModal.vue';
 import WordPracticeFormModal from './WordPracticeFormModal.vue';
 import WordPracticeStartModal from './WordPracticeStartModal.vue';
+import WordPracticeSingleModal from './WordPracticeSingleModal.vue';
 import WordPracticeHistoryModal from './WordPracticeHistoryModal.vue';
 import WordPracticeRemoveModal from './WordPracticeRemoveModal.vue';
 import WordPracticeResults from './WordPracticeResults.vue';
@@ -100,6 +111,9 @@ const writing = ref(false), modalBusy = ref(false), lookupOpen = ref(false), sta
 const collectEntry = ref(null);
 const historyOpen=ref(false);
 const ending=ref(null);
+const single=ref(null);
+const latestByKey=computed(()=>new Map((data.value?.summary?.items || []).map(item=>[item.key,item])));
+const latest=item=>latestByKey.value.get(JSON.stringify([item.character_id || item.english_word_id,item.text,item.skill]));
 const filters=reactive({skill:'all',age:'all',status:'all'}),editing=ref(false),selected=ref([]),removal=ref(null);
 const filteredItems=computed(()=>filterPracticeItems(data.value?.items || [],data.value?.date || '',filters));
 const eligibleIds=computed(()=>selectablePracticeIds(filteredItems.value));
@@ -117,6 +131,7 @@ const { capture } = useAsyncScope(() => [props.childId, props.language], () => {
   collectEntry.value = null;
   historyOpen.value=false;
   ending.value=null;
+  single.value=null;
   actionNotice.value='';
   Object.assign(filters,{skill:'all',age:'all',status:'all'});editing.value=false;selected.value=[];removal.value=null;
 });

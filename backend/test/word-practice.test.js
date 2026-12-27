@@ -218,3 +218,97 @@ test('renamed entries keep frozen snapshot text on started/completed queue items
   c.add('en', c.en, ['recognize'], { expected_text: 'June' });
   validateWordPractice(c.db); validateWordTests(c.db);
 });
+
+test('single practice is read-only until confirmation, retries safely, keeps each result and restores receipts', async t => {
+  const c = await fixture(t);
+  c.add('zh', c.zh, ['write', 'recognize']);
+  const row = c.list().items.find(i => i.skill === 'write');
+  const path = '/items/' + row.id;
+  const preview = async () => (await c.call('GET', path + '/question')).json();
+  const send = (data, actor, headers) => c.call('POST', path + '/answer', data, actor, headers);
+  const first = await preview();
+  assert.equal(first.item.text, '学校');
+  assert.equal(c.list().sessions.length, 0);
+  const body = { request_id:c.id(), expected_revision:first.revision, mode:'self', audio_accent:'uk', result:'wrong' };
+  const other = { role:'child', child_id:c.other.id };
+  assert.equal((await c.call('GET', path + '/question', undefined, other)).statusCode, 403);
+  assert.equal((await send(body, other)).statusCode, 403);
+  assert.equal((await send(body, c.actor, {'x-taskie-data-generation':'stale'})).statusCode, 409);
+  assert.equal((await send({...body,result:'invalid'})).statusCode, 400);
+  assert.equal(c.list().sessions.length, 0);
+  const response = await send(body);
+  assert.equal(response.statusCode, 200, response.body);
+  assert.equal((await send(body)).json().id, response.json().id);
+  assert.equal((await send({...body,result:'correct'})).statusCode, 409);
+  assert.equal((await send({...body,request_id:c.id()})).statusCode, 409);
+  assert.equal(c.list().items.find(i => i.skill === 'recognize').status, 'pending');
+  const repeat = await preview();
+  assert.equal(repeat.status, 'completed');
+  assert.equal(repeat.item.result, undefined);
+  const second = { ...body, request_id:c.id(), expected_revision:repeat.revision, result:'correct' };
+  assert.equal((await send(second)).json().item.result, 'correct');
+  assert.equal(c.list().sessions.length, 2);
+  assert.equal(c.list().summary.attempts, 2);
+  assert.equal(c.list().summary.improved, 1);
+  assert.equal(c.list().items.find(i => i.id === row.id).result, 'wrong');
+  const backup = c.app.backupService;
+  await backup.restore(fs.readFileSync(backup.getPath((await backup.create()).name)));
+  assert.equal(c.practice.answerSingle(c.child.id,row.id,body,c.actor).id, response.json().id);
+  assert.equal(c.list().summary.attempts, 2);
+  c.db.prepare("UPDATE form_submission_receipts SET record_id='missing' WHERE kind='word-practice-single'").run();
+  assert.throws(() => validateWordPractice(c.db), /加练/);
+});
+
+test('single practice does not spend group rewards, even while another group is being answered', async t => {
+  const c = await fixture(t);
+  const entries = [c.zh, ...['云','雨','花'].map(char => c.chars.createCharacter({child_id:c.child.id,char,categories:['write']}))];
+  c.study.savePlan(c.child.id,'write',{days_of_week:[0,1,2,3,4,5,6],new_target:1,extra_points:3,extra_reward_limit:1},'zh');
+  const day=c.study.today(c.child.id).days.find(day=>day.skill==='write');
+  const base=day.batches[0].items[0];
+  c.study.grade(base.id,{result:'good',request_id:c.id()},'child');
+  const [one,two,three]=entries.filter(entry=>entry.id!==base.character_id);
+  c.add('zh',one); c.add('zh',two);
+  const preview = row => c.practice.singlePreview(c.child.id,row.id,c.actor);
+  const answer = (row,q=preview(row)) => c.practice.answerSingle(c.child.id,row.id,{
+    request_id:c.id(),expected_revision:q.revision,mode:q.mode,audio_accent:q.audio_accent,result:'correct'
+  },c.actor);
+  const [a,b] = c.list().items, stale = preview(a);
+  const group = c.start();
+  assert.throws(() => answer(a,stale), err=>err.status===409);
+  c.add('zh',three);
+  const single = answer(c.list().items.find(i=>i.character_id===three.id));
+  assert.equal(single.test.practice.points,0);
+  assert.equal(c.study.extraRewardCount(day.id),0);
+  assert.equal(answer(b).test.id,group.id);
+  assert.equal(c.tests.get(group.id,c.actor).items[0].result,null);
+  assert.equal(answer(b).test.practice.points,0);
+  assert.equal(answer(a).test.practice.points,3);
+  assert.equal(c.study.extraRewardCount(day.id),1);
+  validateWordTests(c.db); validateWordPractice(c.db);
+});
+
+test('single spelling uses server grading and snapshots, rejects date drift, stale entries and group mode overrides', async t => {
+  const c=await fixture(t);
+  c.add('en',c.en);
+  const row=c.list('en').items[0];
+  const preview=()=>c.practice.singlePreview(c.child.id,row.id,c.actor);
+  const answer=(question,more={})=>c.practice.answerSingle(c.child.id,row.id,{
+    request_id:c.id(),expected_revision:question.revision,mode:'self',audio_accent:'uk',typed_answer:'may',...more
+  },c.actor);
+  const old=preview();
+  t.mock.timers.setTime(new Date(familyInstant('2026-12-04')).getTime());
+  assert.throws(()=>answer(old),err=>err.status===409);
+  const stale=preview();
+  c.db.prepare("UPDATE english_words SET definition_zh='五月份' WHERE id=?").run(c.en.id);
+  assert.throws(()=>answer(stale),err=>err.status===409);
+  c.start('en','write',{mode:'parent_dictation',audio_accent:'us'});
+  const group=preview();
+  assert.throws(()=>answer(group),err=>err.status===400);
+  assert.equal(answer(group,{mode:'parent_dictation',audio_accent:'us',grade:'fluent'}).item.grade,'fluent');
+  c.db.prepare("UPDATE english_words SET definition_zh='新释义' WHERE id=?").run(c.en.id);
+  const retry=preview();
+  assert.equal(retry.item.meaning_zh,'五月份');
+  assert.equal(answer(retry,{result:'correct'}).item.result,'wrong');
+  assert.equal(c.list('en').summary.attempts,2);
+  validateWordTests(c.db); validateWordPractice(c.db);
+});

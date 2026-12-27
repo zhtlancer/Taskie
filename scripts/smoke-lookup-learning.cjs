@@ -60,6 +60,7 @@ async function main() {
         if (width === 390) await editor.screenshot({ path:'/tmp/taskie-lookup-learning-edit.png' });
         assert.equal(await editor.getByLabel('会写',{exact:true}).isDisabled(), role === 'child');
         await editor.getByLabel('笔画要改正',{exact:true}).check();
+        await editor.getByLabel('会解释',{exact:true}).check();
         if (width === 390) {
           let arrived; const started = new Promise(resolve => { arrived = resolve; });
           const gate = new Promise(resolve => { releaseRead = resolve; });
@@ -71,6 +72,7 @@ async function main() {
         await editor.waitFor({state:'detached'});
         assert.equal(c.db.prepare('SELECT stage FROM word_study_states WHERE character_id = ?').get(word.id).stage,4);
         assert.ok(chars.getCharacter(word.id).categories.includes('fix_strokes'));
+        await panel.getByText(/口头解释 · 待掌握/).waitFor();
         await panel.getByRole('button',{ name:'需要重新学习',exact:true }).click();
         editor = page.getByRole('dialog',{ name:'需要重新学习',exact:true });
         assert.equal(await editor.getByLabel('书写',{exact:true}).isChecked(),true);

@@ -18,6 +18,9 @@
         <p v-if="!entry.definition_zh && !entry.definition_en" class="text-slate-500 dark:text-slate-400">尚未填写学习释义</p>
       </div>
       <p v-else class="text-sm">词条读音：{{ entry.pinyin || '尚未设置' }}</p>
+      <p v-if="language === 'zh' && entry.categories.includes('explain')" class="text-sm font-bold">
+        口头解释 · {{ entry.explain_mastered ? '已掌握' : '待掌握' }}{{ role === 'parent' ? '（打开词条详情可确认）' : '（由家长确认）' }}
+      </p>
       <WordBookTags :books="entry.books" />
       <p v-if="!entry.books?.length" class="text-xs text-slate-500 dark:text-slate-400">当前未归入词本</p>
       <div class="flex flex-wrap gap-2 text-xs">

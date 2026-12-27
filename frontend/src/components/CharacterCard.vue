@@ -84,7 +84,7 @@
     <!-- Categories -->
     <div v-if="categories.length" class="flex flex-wrap justify-center gap-1 mt-1">
       <span v-for="category in categories" :key="category.key" class="px-1.5 py-0.5 rounded-md border text-xs font-black" :class="category.chip">
-        {{ category.label }}
+        {{ category.label }}{{ category.key === 'explain' ? (character.explain_mastered ? ' · 已掌握' : ' · 待掌握') : '' }}
       </span>
     </div>
 

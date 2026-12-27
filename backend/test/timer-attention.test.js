@@ -131,5 +131,5 @@ test('v52 backups restore attention deadlines; v51 upgrades; missing or corrupt 
   await assert.rejects(backup.restore(mutate(db=>db.exec('DROP TABLE timer_attention'))),/计时提醒/);
   await assert.rejects(backup.restore(mutate(db=>{db.pragma('ignore_check_constraints=ON');db.prepare("UPDATE timer_attention SET timer_key='false'").run();})),/计时提醒/);
   await backup.restore(mutate(db=>{db.exec('DROP TABLE timer_attention');db.pragma('user_version=51');}));
-  assert.equal(c.db.pragma('user_version',{simple:true}),52);assert.equal(c.attention.row(c.child.id),undefined);
+  assert.equal(c.db.pragma('user_version',{simple:true}),require('../src/db').SCHEMA_VERSION);assert.equal(c.attention.row(c.child.id),undefined);
 });

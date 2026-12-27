@@ -72,6 +72,13 @@ function validateWordPractice(db) {
       if (createHash('sha256').update(JSON.stringify(body)).digest('hex')!==receipt.fingerprint) bad();
     }
   }
+  for (const receipt of db.prepare("SELECT * FROM form_submission_receipts WHERE kind='word-practice-single'").iterate()) {
+    const item = db.prepare(`SELECT t.child_id, i.answered_by, i.result FROM word_test_items i
+      JOIN word_tests t ON t.id=i.test_id JOIN word_practice_sessions s ON s.test_id=t.id WHERE i.id=?`).get(receipt.record_id);
+    if (!item?.result || item.child_id !== receipt.child_id || item.answered_by !== receipt.actor ||
+      !['parent','child'].includes(receipt.actor) || !/^[a-zA-Z0-9_-]{8,100}$/.test(receipt.id) ||
+      !/^[a-f0-9]{64}$/.test(receipt.fingerprint) || !Number.isFinite(Date.parse(receipt.created_at))) bad();
+  }
   for (const receipt of db.prepare("SELECT * FROM form_submission_receipts WHERE kind='word-study-practice'").iterate()) {
     const owner = db.prepare(`SELECT d.child_id FROM word_study_batches b JOIN word_study_days d ON d.id=b.day_id WHERE b.id=?`).get(receipt.record_id);
     if (!['parent','child'].includes(receipt.actor) || !/^[a-zA-Z0-9_-]{8,100}$/.test(receipt.id) ||

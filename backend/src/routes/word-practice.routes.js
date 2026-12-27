@@ -1,5 +1,11 @@
 const { generationWrite } = require('../utils/data-generation');
 module.exports = async function wordPracticeRoutes(app, { wordPracticeService: practice }) {
+  app.get('/children/:id/word-practice/items/:itemId/question', async (request, reply) => {
+    try { return practice.singlePreview(request.params.id, request.params.itemId, request.user); }
+    catch (error) { return reply.code(error.status || 500).send({ error: error.message || '单项加练读取失败' }); }
+  });
+  app.post('/children/:id/word-practice/items/:itemId/answer', generationWrite(app, request =>
+    practice.answerSingle(request.params.id, request.params.itemId, request.body || {}, request.user)));
   app.post('/children/:id/word-practice/collect-preview', async (request, reply) => {
     try { return practice.entryCollectPreview(request.params.id, request.body || {}, request.user); }
     catch (error) { return reply.code(error.status || 500).send({ error:error.message || '词条核对失败' }); }

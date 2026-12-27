@@ -86,7 +86,8 @@ class CharacterImportsService {
         seen.add(item.char);
         let entry = this.db.prepare('SELECT id FROM characters WHERE child_id = ? AND char = ?').get(data.child_id, item.char);
         const added = !entry;
-        if (added) entry = this.characters.createCharacter({ child_id: data.child_id, char: item.char, pinyin: item.pinyin }, actor);
+        if (added) entry = this.characters.createCharacter({ child_id: data.child_id, char: item.char, pinyin: item.pinyin,
+          categories: data.require_explanation === true ? ['explain'] : [] }, actor);
         let action = added ? 'added' : 'skipped';
         if (book && !this.db.prepare('SELECT 1 FROM word_book_items WHERE book_id = ? AND character_id = ?').get(book.id, entry.id)) {
           this.books.add(book.id, { character_id: entry.id, pinyin_override: item.pinyin }, actor);

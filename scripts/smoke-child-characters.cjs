@@ -175,9 +175,22 @@ async function main() {
         await page.getByRole('button', { name: '查看「一举两得一心一意」的笔顺与详情', exact: true }).click();
         const detailDialog = page.getByRole('dialog', { name: '生词笔顺与临摹', exact: true });
         await detailDialog.waitFor();
+        await detailDialog.getByRole('button', { name: /会解释/ }).click();
+        await detailDialog.getByText('口头解释 · 待掌握', { exact: true }).waitFor();
+        await detailDialog.getByRole('button', { name: '确认已掌握解释' }).click();
+        await detailDialog.getByText('口头解释 · 已掌握', { exact: true }).waitFor();
+        await detailDialog.getByRole('button', { name: '解释改为待掌握', disabled: false }).waitFor();
         await checkControlsAndOverflow(page, width, '[role="dialog"]');
         await page.keyboard.press('Escape');
         await detailDialog.waitFor({ state: 'detached' });
+        await page.locator('details').getByRole('button', { name: /会解释/ }).click();
+        const assessment = page.getByLabel('口头解释');
+        await assessment.selectOption('mastered');
+        await visibleChar('一举两得一心一意').waitFor();
+        await assessment.selectOption('pending');
+        await page.locator('[data-characters-empty]').getByText('当前筛选下没有字词').waitFor();
+        await page.getByRole('button', { name: '查看全部字词', exact: true }).click();
+        await page.getByText('共 2 项 · 已掌握 1 · 学习中 1 · 掌握率 50%').waitFor();
       }
 
       // 6) Stale child delayed 200 success & delayed failure cannot overwrite newly selected child.
