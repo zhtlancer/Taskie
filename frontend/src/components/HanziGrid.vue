@@ -171,7 +171,7 @@
 </template>
 
 <script setup>
-import { ref, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
+import { ref, watch, onMounted, onBeforeUnmount } from 'vue';
 import HanziWriter from 'hanzi-writer';
 import { charDataLoader } from '../utils/hanzi';
 import { playClick, playTaskComplete } from '../utils/sound';
@@ -263,10 +263,10 @@ async function initWriter() {
     writerInstance = null;
   }
 
-  await nextTick();
-
+  let writer;
   try {
-    writerInstance = HanziWriter.create(writerContainer.value, char, {
+    let strokes = 0;
+    writer = new HanziWriter(writerContainer.value, {
       width: props.size,
       height: props.size,
       padding: Math.round(props.size * 0.08),
@@ -281,31 +281,29 @@ async function initWriter() {
       highlightOnComplete: true,
       highlightColor: '#10B981',
       charDataLoader: (c, onComplete, onError) => {
-        charDataLoader(c, (data) => {
-          isLoading.value = false;
-          if (data && data.strokes) {
-            emit('stroke-count', data.strokes.length);
-          }
-          onComplete(data);
-        }, (err) => {
-          isLoading.value = false;
-          if (onError) onError(err);
-        });
+        charDataLoader(c, onComplete, onError);
       },
-      onLoadCharDataSuccess: (data) => {
-        isLoading.value = false;
-        emit('ready', { strokes: data.strokes?.length || 0 });
-        if (currentMode.value === 'animate' && props.autoPlay) {
-          playAnimation();
-        } else if (currentMode.value === 'quiz') {
-          startQuiz();
-        }
-      },
-      onLoadCharDataError: () => {
-        isLoading.value = false;
-      },
+      onLoadCharDataSuccess: data => { strokes = data.strokes?.length || 0; },
+      onLoadCharDataError: () => { strokes = 0; },
     });
+    writerInstance = writer;
+    await writer.setCharacter(char);
+    if (writer !== writerInstance) return;
+    isLoading.value = false;
+    if (!strokes) return;
+
+    // HanziWriter embeds the full page URL. Consuming a detail link removes ?entry,
+    // which would leave the wide animation strokes pointing at another document.
+    for (const path of writerContainer.value.querySelectorAll('path[clip-path]')) {
+      const id = path.getAttribute('clip-path').match(/#([\w-]+)["']?\)$/)?.[1];
+      if (id && path.ownerSVGElement.getElementById(id)) path.setAttribute('clip-path', `url(#${id})`);
+    }
+    emit('stroke-count', strokes);
+    emit('ready', { strokes });
+    if (currentMode.value === 'animate' && props.autoPlay) playAnimation();
+    else if (currentMode.value === 'quiz') startQuiz();
   } catch (err) {
+    if (writer && writer !== writerInstance) return;
     console.error('[HanziGrid] Init error:', err);
     isLoading.value = false;
   }

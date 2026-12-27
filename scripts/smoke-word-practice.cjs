@@ -168,7 +168,31 @@ async function main() {
           await page.evaluate(token=>{sessionStorage.setItem('taskie_child_token',token);window.dispatchEvent(new Event('taskie:session-changed'));},token);
           await queue.getByText('May · 已确认 · 写对 / 认对',{exact:true}).waitFor();
         }
-        console.log(`PASS collected practice ${role} ${width} ${theme}: collection, merge, skill editing, completion, shared rewards, same-route query, ${role==='parent'?'dictation':'spelling'}, layout`);
+        // Cached stroke data can mount before the detail link consumes its entry query.
+        await page.getByRole('tab',{name:'语文字词',exact:true}).click();
+        await writing.getByRole('link',{name:'查看学校详情',exact:true}).click();
+        const detail=page.getByRole('dialog',{name:'生词笔顺与临摹',exact:true});
+        await detail.waitFor();
+        await page.waitForURL(url=>url.pathname.endsWith('/characters')&&!url.searchParams.has('entry'));
+        for (const [char,count] of [['学',8],['校',10]]) {
+          if (char==='校') await detail.getByRole('button',{name:char,exact:true}).click();
+          await detail.getByText(`${count} 画`,{exact:true}).waitFor();
+          const strokes=detail.locator('svg path[clip-path]');
+          await strokes.first().waitFor({state:'attached'});
+          const valid=await strokes.evaluateAll(paths=>paths.length>0 && paths.every(path=>{
+            const ref=path.getAttribute('clip-path').match(/^url\(["']?(.*?)["']?\)$/)?.[1];
+            if (!ref) return false;
+            const url=new URL(ref,document.baseURI);
+            const clip=path.ownerSVGElement.getElementById(url.hash.slice(1));
+            url.hash='';
+            return url.href===location.href.split('#')[0] && clip?.localName==='clipPath' && clip.querySelector('path[d]');
+          }));
+          assert.ok(valid,`${char} strokes must still clip to their own outlines after navigation`);
+          const offsets=await strokes.evaluateAll(paths=>paths.map(path=>path.style.strokeDashoffset));
+          await page.waitForFunction(initial=>Array.from(document.querySelectorAll('[role="dialog"] svg path[clip-path]'))
+            .some((path,i)=>path.style.strokeDashoffset!==initial[i]),offsets);
+        }
+        console.log(`PASS collected practice ${role} ${width} ${theme}: collection, merge, skill editing, completion, shared rewards, same-route query, ${role==='parent'?'dictation':'spelling'}, layout, linked stroke animation`);
       }finally{release();await context.close();}
     }
     assert.deepEqual(errors,[]);
