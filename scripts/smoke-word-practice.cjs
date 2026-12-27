@@ -61,24 +61,31 @@ async function main() {
         if(width===320) {
           await single.getByRole('button',{name:'按原内容重试',disabled:false}).waitFor();
           await page.keyboard.press('Escape'); await single.waitFor({state:'detached'});
-          let releaseQuestion=()=>{};
+          const questionPattern='**/api/children/*/word-practice/items/*/question';
+          const isQuestion=req=>req.method()==='GET'&&/\/api\/children\/[^/]+\/word-practice\/items\/[^/]+\/question$/.test(new URL(req.url()).pathname);
+          let releaseQuestion=()=>{}, finishRoute=()=>{};
           const questionGate=new Promise(resolve=>{releaseQuestion=resolve;});
-          let arrivedQuestion=()=>{};
-          const questionStarted=new Promise(resolve=>{arrivedQuestion=resolve;});
-          await page.route('**/api/children/*/word-practice/items/*/question',async route=>{
-            arrivedQuestion(); await questionGate;
-            try { await route.fulfill({status:503,json:{error:'读取暂不可用'}}); } catch {}
-          },{times:1});
+          const routeDone=new Promise(resolve=>{finishRoute=resolve;});
+          const questionRoute=async route=>{
+            try { await questionGate; await route.fulfill({status:503,json:{error:'读取暂不可用'}}); }
+            catch {}
+            finally { finishRoute(); }
+          };
+          await page.route(questionPattern,questionRoute,{times:1});
           try {
+            const questionRequested=page.waitForRequest(isQuestion,{timeout:15000});
+            const questionFailed=page.waitForEvent('requestfailed',{predicate:isQuestion,timeout:15000});
             await practiceOne(recognize,'学校','认读').click();
-            await questionStarted;
+            await questionRequested;
             await single.getByRole('button',{name:'恢复草稿',exact:true}).click();
             await single.getByRole('button',{name:'按原内容重试',disabled:false}).click();
+            await questionFailed;
             await single.getByText('本题需复习',{exact:true}).waitFor();
             releaseQuestion();
-            await page.waitForTimeout(100);
+            await Promise.race([routeDone,new Promise((_,reject)=>setTimeout(()=>reject(new Error('question route did not settle')),5000))]);
+            await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
             assert.equal(await single.getByRole('alert').count(),0,'aborted mount read cannot overwrite a recovered retry');
-          } finally { releaseQuestion(); }
+          } finally { releaseQuestion(); await page.unroute(questionPattern,questionRoute).catch(()=>{}); }
         }
         await single.getByText('本题需复习',{exact:true}).waitFor();
         await single.getByRole('button',{name:'再练一次'}).click();
