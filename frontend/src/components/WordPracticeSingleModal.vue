@@ -3,11 +3,12 @@
     <div class="space-y-3 [overflow-wrap:anywhere]">
       <FormDraftNotice v-if="!saving" :draft="draft" :busy="saving" @retry="answer()" />
       <p v-if="error" role="alert" class="text-sm text-rose-600 dark:text-rose-300">{{ error }}</p>
+      <p v-if="saving" role="status" class="text-sm text-brand-700 dark:text-brand-300">正在保存本次结果…</p>
       <p v-if="loading" role="status">正在读取题目…</p>
-      <button v-else-if="!question && !saved && !draft.pending && !draft.available" class="ui-button-secondary" @click="load">重新读取题目</button>
+      <button v-else-if="!question && !saved && !draft.pending && !draft.available && !saving" class="ui-button-secondary" @click="load">重新读取题目</button>
       <template v-if="!draft.available && (saved || question)">
         <p class="text-sm font-bold">{{ row.language === 'zh' ? '语文' : '英语' }} · {{ row.skill === 'recognize' ? '认读' : row.language === 'zh' ? '书写' : '默写' }}</p>
-        <template v-if="!saved">
+        <template v-if="!saved && !draft.pending && !retrying">
           <p class="text-sm text-slate-600 dark:text-slate-300">{{ question.status === 'in_progress'
             ? '本题属于进行中的加练，确认后计入原组，整组完成时按原规则结算。'
             : '只练这一项。确认后记录本次结果并更新复习，不抵扣必做，不发整组积分。' }}</p>
@@ -20,7 +21,7 @@
             </select></label>
           </div>
         </template>
-        <WordTestQuestion v-if="!draft.pending || saving" :key="saved?.id || question.revision"
+        <WordTestQuestion v-if="saved || !draft.pending || (saving && !retrying)" :key="saved?.id || question.revision"
           :language="row.language" :skill="row.skill" :total="1" :item="saved ? { ...saved.item, position:0 } : question.item"
           :mode="saved?.test.mode || mode" :audio-accent="saved?.test.audio_accent || accent"
           :busy="saving" :revealed="revealed || Boolean(saved)" :typed="saved?.item.typed_answer ?? typed"
@@ -46,7 +47,7 @@ import api from '../api/client';
 
 const props = defineProps({ childId:String, row:Object, generation:String });
 const emit = defineEmits(['close','busy','refresh']);
-const question = ref(null), saved = ref(null), loading = ref(false), saving = ref(false), error = ref('');
+const question = ref(null), saved = ref(null), loading = ref(false), saving = ref(false), retrying = ref(false), error = ref('');
 const mode = ref('self'), accent = ref('uk'), revealed = ref(false), typed = ref('');
 let controller;
 const { capture } = useAsyncScope(() => [props.childId, props.row.id], () => emit('close'));
@@ -83,6 +84,10 @@ async function load() {
 async function answer(value) {
   if (saving.value || saved.value || draft.available || (!draft.pending && !question.value)) return;
   const current = capture();
+  controller?.abort();
+  controller = null;
+  loading.value = false;
+  retrying.value = draft.pending;
   saving.value = true;
   emit('busy', true);
   error.value = '';
@@ -104,7 +109,7 @@ async function answer(value) {
       emit('refresh');
     }
   } finally {
-    if (current()) { saving.value = false; emit('busy', false); }
+    if (current()) { saving.value = false; retrying.value = false; emit('busy', false); }
   }
 }
 load();

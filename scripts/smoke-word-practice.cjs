@@ -59,7 +59,26 @@ async function main() {
         },{times:1});
         await single.getByRole('button',{name:'还不熟',exact:true}).click();
         if(width===320) {
-          await single.getByRole('button',{name:'按原内容重试',disabled:false}).click();
+          await single.getByRole('button',{name:'按原内容重试',disabled:false}).waitFor();
+          await page.keyboard.press('Escape'); await single.waitFor({state:'detached'});
+          let releaseQuestion=()=>{};
+          const questionGate=new Promise(resolve=>{releaseQuestion=resolve;});
+          let arrivedQuestion=()=>{};
+          const questionStarted=new Promise(resolve=>{arrivedQuestion=resolve;});
+          await page.route('**/api/children/*/word-practice/items/*/question',async route=>{
+            arrivedQuestion(); await questionGate;
+            try { await route.fulfill({status:503,json:{error:'读取暂不可用'}}); } catch {}
+          },{times:1});
+          try {
+            await practiceOne(recognize,'学校','认读').click();
+            await questionStarted;
+            await single.getByRole('button',{name:'恢复草稿',exact:true}).click();
+            await single.getByRole('button',{name:'按原内容重试',disabled:false}).click();
+            await single.getByText('本题需复习',{exact:true}).waitFor();
+            releaseQuestion();
+            await page.waitForTimeout(100);
+            assert.equal(await single.getByRole('alert').count(),0,'aborted mount read cannot overwrite a recovered retry');
+          } finally { releaseQuestion(); }
         }
         await single.getByText('本题需复习',{exact:true}).waitFor();
         await single.getByRole('button',{name:'再练一次'}).click();
