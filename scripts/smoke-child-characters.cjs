@@ -311,10 +311,20 @@ async function main() {
           await resume();
           assert.equal(charReads(), 0, 'unmounted CharactersView no longer listens to pageshow');
           await page.getByRole('button', { name: '更多学习功能', exact: true }).click();
-          await page.locator(`nav[aria-label="更多学习功能"] a[href="/child/${child.id}/characters"]`).click();
+          // The cached count can render before Playwright observes the new list request.
+          const [refresh] = await Promise.all([
+            page.waitForResponse(response => {
+              const url = new URL(response.url());
+              return response.request().method() === 'GET' && url.origin === base &&
+                url.pathname === '/api/characters' && url.searchParams.get('child_id') === child.id;
+            }),
+            page.locator(`nav[aria-label="更多学习功能"] a[href="/child/${child.id}/characters"]`).click(),
+          ]);
+          assert.equal(refresh.status(), 200, 'returning to CharactersView fetches fresh list');
+          assert.equal(await refresh.finished(), null);
           await page.waitForURL(`**/child/${child.id}/characters`);
+          await page.getByText('正在更新生字生词本，当前显示上次读取的数据。', { exact: true }).waitFor({ state: 'detached' });
           await page.getByText('共 5 项').waitFor();
-          assert.ok(charReads() >= 1, 'returning to CharactersView fetches fresh list');
         } finally { leaveHold.release(); if (!page.isClosed()) await page.unroute(childCharsUrl, leaveHold.handler); }
 
         // E) Detail modal: category toggle fail + retry, nested delete confirmation focus & deletion.
