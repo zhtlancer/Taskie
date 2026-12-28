@@ -242,14 +242,23 @@ async function main() {
         assert.ok(geometry.scroll <= geometry.width + 1,JSON.stringify(geometry));
         assert.ok(geometry.buttons.every(button => button.width >= 44 && button.height >= 44));
         // A refresh retains the current entry, but stale content cannot be edited.
-        await input.fill('May'); await input.press('Enter');
+        // A repeated May lookup keeps the previous title visible. Settle the Enter
+        // request before intercepting the manual refresh on the same URL.
+        const mayUrl = `${base}/api/children/${child.id}/word-entry-learning?language=en&text=May`;
+        await input.fill('May');
+        const [lookupResponse] = await Promise.all([
+          page.waitForResponse(response => response.url() === mayUrl && response.request().method() === 'GET'),
+          input.press('Enter'),
+        ]);
+        assert.equal(lookupResponse.status(), 200);
+        assert.equal(await lookupResponse.finished(), null);
         const savedTitle = panel.getByText('「May」· 手工标记：未掌握',{exact:true});
         await savedTitle.waitFor();
-        await panel.getByRole('button',{ name:'修改要求',exact:true }).waitFor({state:'visible'});
+        await panel.getByRole('button',{ name:'修改要求',exact:true,disabled:false }).waitFor();
         let arrived;
         const started = new Promise(resolve => { arrived = resolve; });
         const held = new Promise(resolve => { releaseRead = resolve; });
-        await page.route(`**/api/children/${child.id}/word-entry-learning?language=en&text=May`,async route => {
+        await page.route(mayUrl,async route => {
           arrived(); await held;
           await route.fulfill({ status:503, contentType:'application/json',body:JSON.stringify({message:'临时读取失败'}) });
         },{times:1});
